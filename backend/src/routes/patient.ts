@@ -10,6 +10,7 @@ import { AppError } from '../middleware/errorHandler.js';
 import { createMeasurementWithEvaluation } from '../services/measurementService.js';
 import { getPatientTrends, Granularity } from '../services/trendService.js';
 import { classifyMeasurementDataState, syncPatientReminders } from '../services/reminderService.js';
+import { getEmailMode } from '../services/emailService.js';
 
 export const patientRouter = Router();
 
@@ -69,6 +70,7 @@ patientRouter.get('/profile', async (req: AuthenticatedRequest, res, next) => {
         },
         assignments: {
           where: { active: true },
+          orderBy: [{ isPrimary: 'desc' }, { assignedAt: 'desc' }],
           include: {
             clinician: {
               include: {
@@ -148,17 +150,35 @@ patientRouter.get('/dashboard', async (req: AuthenticatedRequest, res, next) => 
     const patientId = getPatientIdOrThrow(req);
     const reminders = await syncPatientReminders(patientId);
 
-    const [profile, latestByTypeRows, pendingConfirmations, recentAlerts, thresholds, latestOverall] =
-      await Promise.all([
+    const [
+      profile,
+      latestByTypeRows,
+      recentMeasurements,
+      pendingConfirmations,
+      recentAlerts,
+      thresholds,
+      latestOverall,
+      notifications,
+      recentFollowUpNotes,
+      recentEmailLogs,
+    ] = await Promise.all([
         prisma.patientProfile.findUniqueOrThrow({
           where: { id: patientId },
           include: {
             user: { select: { id: true, fullName: true, email: true, phone: true, isDemo: true } },
             assignments: {
               where: { active: true },
+              orderBy: [{ isPrimary: 'desc' }, { assignedAt: 'desc' }],
               include: {
                 clinician: {
-                  include: { user: { select: { fullName: true } } },
+                  select: {
+                    id: true,
+                    clinicianCode: true,
+                    specialty: true,
+                    department: true,
+                    title: true,
+                    user: { select: { fullName: true, email: true, phone: true } },
+                  },
                 },
               },
             },
@@ -168,6 +188,14 @@ patientRouter.get('/dashboard', async (req: AuthenticatedRequest, res, next) => 
           where: { patientId },
           orderBy: { measuredAt: 'desc' },
           distinct: ['type'],
+          include: {
+            device: { select: { name: true, deviceCode: true, isSimulated: true } },
+          },
+        }),
+        prisma.measurement.findMany({
+          where: { patientId },
+          orderBy: { measuredAt: 'desc' },
+          take: 6,
           include: {
             device: { select: { name: true, deviceCode: true, isSimulated: true } },
           },
@@ -203,6 +231,32 @@ patientRouter.get('/dashboard', async (req: AuthenticatedRequest, res, next) => 
             device: { select: { name: true, deviceCode: true, isSimulated: true } },
           },
         }),
+        prisma.inAppNotification.findMany({
+          where: {
+            userId: req.user!.userId,
+            cancelled: false,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 15,
+        }),
+        prisma.followUpNote.findMany({
+          where: { patientId },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          include: {
+            clinician: {
+              select: {
+                specialty: true,
+                user: { select: { fullName: true } },
+              },
+            },
+          },
+        }),
+        prisma.emailNotificationLog.findMany({
+          where: { userId: req.user!.userId },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        }),
       ]);
 
     const latestByType = Object.fromEntries(latestByTypeRows.map((m) => [m.type, m]));
@@ -210,9 +264,14 @@ patientRouter.get('/dashboard', async (req: AuthenticatedRequest, res, next) => 
       ...r,
       dataState: classifyMeasurementDataState(r),
     }));
-    const missingOrOverdueCount = reminderSummary.filter(
-      (r) => r.status === 'OVERDUE' || r.status === 'PENDING'
+    const missingCount = reminderSummary.filter(
+      (r) => !r.lastMeasurementAt && r.status !== 'DISMISSED'
     ).length;
+    const overdueCount = reminderSummary.filter(
+      (r) => Boolean(r.lastMeasurementAt) && r.status === 'OVERDUE'
+    ).length;
+    const pendingDueCount = reminderSummary.filter((r) => r.status === 'PENDING').length;
+    const missingOrOverdueCount = missingCount + overdueCount;
 
     res.json({
       success: true,
@@ -220,13 +279,23 @@ patientRouter.get('/dashboard', async (req: AuthenticatedRequest, res, next) => 
         profile,
         latestOverall,
         latestByType,
+        recentMeasurements,
         pendingConfirmationsCount: pendingConfirmations.length,
         pendingConfirmations,
+        missingCount,
+        overdueCount,
+        pendingDueCount,
         missingOrOverdueCount,
         reminders: reminderSummary,
         recentAlerts,
+        recentFollowUpNotes,
+        recentEmailLogs,
+        emailMode: getEmailMode(),
         thresholds,
+        notifications,
+        unreadNotificationsCount: notifications.filter((n) => !n.isRead).length,
         measurementSpecs: MEASUREMENT_SPECS,
+        generatedAt: new Date().toISOString(),
       },
     });
   } catch (err) {

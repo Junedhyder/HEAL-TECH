@@ -9,18 +9,19 @@
     "start": "node dist/server.js",
     "db:local": "node scripts/local-pg.mjs",
     "db:verify": "node scripts/verify-db-and-tests.mjs",
-    "db:generate": "prisma generate --schema=../prisma/schema.prisma",
-    "db:migrate": "prisma migrate dev --schema=../prisma/schema.prisma",
-    "db:migrate:deploy": "prisma migrate deploy --schema=../prisma/schema.prisma",
-    "db:push": "prisma db push --schema=../prisma/schema.prisma",
+    "db:generate": "node scripts/run-prisma.mjs generate --schema=../prisma/schema.prisma",
+    "db:migrate": "node scripts/run-prisma.mjs migrate dev --schema=../prisma/schema.prisma",
+    "db:migrate:deploy": "node scripts/run-prisma.mjs migrate deploy --schema=../prisma/schema.prisma",
+    "db:push": "node scripts/run-prisma.mjs db push --schema=../prisma/schema.prisma",
     "db:seed": "tsx src/db/seed.ts",
-    "db:studio": "prisma studio --schema=../prisma/schema.prisma",
+    "db:studio": "node scripts/run-prisma.mjs studio --schema=../prisma/schema.prisma",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint \"src/**/*.ts\""
   },
   "dependencies": {
     "@prisma/client": "^6.6.0",
+    "@types/nodemailer": "^8.0.2",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -29,6 +30,7 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^11.1.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {

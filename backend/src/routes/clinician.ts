@@ -18,6 +18,7 @@ import {
 import { AppError } from '../middleware/errorHandler.js';
 import { getPatientTrends, Granularity } from '../services/trendService.js';
 import { classifyMeasurementDataState, syncPatientReminders } from '../services/reminderService.js';
+import { getEmailMode } from '../services/emailService.js';
 
 export const clinicianRouter = Router();
 
@@ -50,6 +51,17 @@ const followUpNoteSchema = z.object({
   content: z.string().min(2, 'Follow-up note content is required.').max(1500),
 });
 
+const assignPatientSchema = z.object({
+  patientId: z.string().min(1, 'patientId is required.'),
+  isPrimary: z.boolean().optional().default(true),
+});
+
+const followUpCallSchema = z.object({
+  alertId: z.string().optional().nullable(),
+  outcome: z.enum(['ATTEMPTED', 'COMPLETED', 'UNSUCCESSFUL']),
+  note: z.string().max(1000).optional().nullable(),
+});
+
 function getClinicianIdOrThrow(req: AuthenticatedRequest): string {
   const id = req.user?.clinicianProfileId;
   if (!id) {
@@ -79,6 +91,8 @@ clinicianRouter.get('/overview', async (req: AuthenticatedRequest, res, next) =>
       recentMeasurements,
       recentAlerts,
       recentAuditLogs,
+      notifications,
+      recentEmailLogs,
     ] = await Promise.all([
       prisma.alert.count({
         where: {
@@ -125,12 +139,29 @@ clinicianRouter.get('/overview', async (req: AuthenticatedRequest, res, next) =>
       }),
       prisma.auditLog.findMany({
         where: {
-          entityType: { in: ['ALERT', 'CONFIRMATION', 'THRESHOLD', 'REMINDER'] },
+          entityType: {
+            in: ['ALERT', 'CONFIRMATION', 'THRESHOLD', 'REMINDER', 'ASSIGNMENT', 'EMAIL', 'CALL_FOLLOW_UP'],
+          },
         },
         orderBy: { createdAt: 'desc' },
         take: 12,
         include: {
           actor: { select: { fullName: true, role: true } },
+        },
+      }),
+      prisma.inAppNotification.findMany({
+        where: { userId: req.user!.userId, cancelled: false },
+        orderBy: { createdAt: 'desc' },
+        take: 8,
+      }),
+      prisma.emailNotificationLog.findMany({
+        where: {
+          OR: [{ userId: req.user!.userId }, { patientId: { in: patientIds } }],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 8,
+        include: {
+          patient: { select: { id: true, patientCode: true, user: { select: { fullName: true } } } },
         },
       }),
     ]);
@@ -144,9 +175,12 @@ clinicianRouter.get('/overview', async (req: AuthenticatedRequest, res, next) =>
           patientsWithMissingMeasurements: missingByPatient.length,
           alertsAwaitingReview,
         },
+        emailMode: getEmailMode(),
         recentMeasurements,
         recentAlerts,
         recentAuditLogs,
+        notifications,
+        recentEmailLogs,
       },
     });
   } catch (err) {
@@ -247,6 +281,177 @@ clinicianRouter.get('/patients', async (req: AuthenticatedRequest, res, next) =>
     next(err);
   }
 });
+
+// Search ALL registered patients, including unassigned patients
+clinicianRouter.get('/patients/search', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const clinicianId = getClinicianIdOrThrow(req);
+    const search =
+      typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    if (search.length < 1) {
+      res.json({ success: true, data: { patients: [] } });
+      return;
+    }
+
+    const patients = await prisma.patientProfile.findMany({
+      where: {
+        OR: [
+          {
+            user: {
+              fullName: { contains: search, mode: 'insensitive' },
+            },
+          },
+          {
+            user: {
+              email: { contains: search, mode: 'insensitive' },
+            },
+          },
+          {
+            patientCode: { contains: search, mode: 'insensitive' },
+          },
+        ],
+      },
+      take: 30,
+      include: {
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            isDemo: true,
+          },
+        },
+        assignments: {
+          where: { clinicianId },
+          select: { id: true, active: true, isPrimary: true, assignedAt: true },
+        },
+      },
+    });
+
+    res.json({
+      success: true,
+      data: {
+        patients: patients.map((p) => {
+          const mine = p.assignments[0] ?? null;
+          return {
+            id: p.id,
+            patientCode: p.patientCode,
+            fullName: p.user.fullName,
+            email: p.user.email,
+            phone: p.user.phone,
+            isDemo: p.user.isDemo,
+            primaryCondition: p.primaryCondition,
+            isAssigned: Boolean(mine && mine.active),
+            hasInactiveAssignment: Boolean(mine && !mine.active),
+          };
+        }),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Assign a registered patient to the authenticated clinician
+clinicianRouter.post('/patients/assign', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const clinicianId = getClinicianIdOrThrow(req);
+    const input = assignPatientSchema.parse(req.body);
+
+    const patient = await prisma.patientProfile.findUnique({
+      where: { id: input.patientId },
+      include: {
+        user: { select: { id: true, fullName: true, email: true } },
+      },
+    });
+
+    if (!patient) {
+      throw new AppError(404, 'Patient record not found.', 'PATIENT_NOT_FOUND');
+    }
+
+    const existing = await prisma.patientClinicianAssignment.findUnique({
+      where: {
+        patientId_clinicianId: {
+          patientId: patient.id,
+          clinicianId,
+        },
+      },
+    });
+
+    if (existing && existing.active) {
+      throw new AppError(
+        409,
+        'This patient is already assigned to you.',
+        'DUPLICATE_ASSIGNMENT'
+      );
+    }
+
+    let assignment;
+    let reactivated = false;
+
+    if (existing && !existing.active) {
+      assignment = await prisma.patientClinicianAssignment.update({
+        where: { id: existing.id },
+        data: {
+          active: true,
+          isPrimary: input.isPrimary,
+          assignedAt: new Date(),
+        },
+      });
+      reactivated = true;
+    } else {
+      assignment = await prisma.patientClinicianAssignment.create({
+        data: {
+          patientId: patient.id,
+          clinicianId,
+          isPrimary: input.isPrimary,
+          active: true,
+        },
+      });
+    }
+
+    await recordAuditLog({
+      actorUserId: req.user!.userId,
+      actorRole: req.user!.role,
+      entityType: 'ASSIGNMENT',
+      entityId: assignment.id,
+      action: reactivated ? 'PATIENT_ASSIGNMENT_REACTIVATED' : 'PATIENT_ASSIGNED',
+      summary: reactivated
+        ? `Reactivated assignment of patient ${patient.patientCode} (${patient.user.fullName}) to clinician.`
+        : `Assigned patient ${patient.patientCode} (${patient.user.fullName}) to clinician.`,
+      metadata: {
+        patientId: patient.id,
+        patientCode: patient.patientCode,
+        clinicianId,
+        reactivated,
+      },
+      ipAddress: req.ip,
+    });
+
+    // Ensure patient reminder schedules are initialized for the clinician view
+    await syncPatientReminders(patient.id);
+
+    res.status(reactivated ? 200 : 201).json({
+      success: true,
+      data: {
+        assignment,
+        reactivated,
+        patient: {
+          id: patient.id,
+          patientCode: patient.patientCode,
+          fullName: patient.user.fullName,
+          email: patient.user.email,
+          primaryCondition: patient.primaryCondition,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 
 clinicianRouter.get('/patients/:patientId', async (req: AuthenticatedRequest, res, next) => {
   try {
@@ -528,16 +733,35 @@ clinicianRouter.get('/alerts', async (req: AuthenticatedRequest, res, next) => {
       throw new AppError(403, 'You are not authorised to view alerts for this patient.');
     }
 
+    const alertTypeParam =
+      typeof req.query.alertType === 'string' && req.query.alertType !== 'ALL'
+        ? (req.query.alertType as 'THRESHOLD_BREACH' | 'MISSED_READING')
+        : undefined;
+
     const alerts = await prisma.alert.findMany({
       where: {
         patientId: patientIdParam ? patientIdParam : { in: assignedIds },
         ...(statusParam ? { status: statusParam } : {}),
         ...(priorityParam ? { priority: priorityParam } : {}),
+        ...(alertTypeParam ? { alertType: alertTypeParam } : {}),
       },
       orderBy: { createdAt: 'desc' },
       include: {
         patient: {
-          include: { user: { select: { fullName: true, email: true } } },
+          include: { user: { select: { fullName: true, email: true, phone: true } } },
+        },
+        reminder: {
+          select: {
+            id: true,
+            measurementType: true,
+            dueAt: true,
+            reminderAttempts: true,
+            firstRemindedAt: true,
+            secondRemindedAt: true,
+            escalatedAt: true,
+            scheduledTime: true,
+            status: true,
+          },
         },
         measurement: {
           include: {
@@ -565,13 +789,18 @@ clinicianRouter.get('/alerts/:alertId/audit', async (req: AuthenticatedRequest, 
 
     await assertClinicianAssignedToPatient(clinicianId, alert.patientId);
 
+    const orClauses: Array<{ entityType: string; entityId: string }> = [
+      { entityType: 'ALERT', entityId: alert.id },
+    ];
+    if (alert.measurementId) {
+      orClauses.push({ entityType: 'MEASUREMENT', entityId: alert.measurementId });
+    }
+    if (alert.reminderId) {
+      orClauses.push({ entityType: 'REMINDER', entityId: alert.reminderId });
+    }
+
     const logs = await prisma.auditLog.findMany({
-      where: {
-        OR: [
-          { entityType: 'ALERT', entityId: alert.id },
-          { entityType: 'MEASUREMENT', entityId: alert.measurementId },
-        ],
-      },
+      where: { OR: orClauses },
       orderBy: { createdAt: 'desc' },
       include: { actor: { select: { fullName: true, role: true } } },
     });
@@ -792,6 +1021,91 @@ clinicianRouter.post('/patients/:patientId/notes', async (req: AuthenticatedRequ
     next(err);
   }
 });
+
+clinicianRouter.post(
+  '/patients/:patientId/follow-up-calls',
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const clinicianId = getClinicianIdOrThrow(req);
+      const patientId = String(req.params.patientId);
+      await assertClinicianAssignedToPatient(clinicianId, patientId);
+
+      const input = followUpCallSchema.parse(req.body);
+      const patient = await prisma.patientProfile.findUniqueOrThrow({
+        where: { id: patientId },
+        include: { user: { select: { id: true, fullName: true, phone: true } } },
+      });
+
+      const attemptedAt = new Date();
+      const referenceId = `DEMO-CALL-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+      const providerResult = {
+        providerMode: 'DEMO_MANUAL_LOG' as const,
+        realCallPlaced: false as const,
+        outcome: input.outcome,
+        recordedAt: attemptedAt.toISOString(),
+        referenceId,
+      };
+
+      const outcomeText =
+        input.outcome === 'COMPLETED'
+          ? 'completed'
+          : input.outcome === 'UNSUCCESSFUL'
+            ? 'unsuccessful'
+            : 'attempted';
+
+      const content =
+        `[DEMO FOLLOW-UP CALL — NO REAL CALL PLACED] Outcome: ${outcomeText.toUpperCase()}.` +
+        (input.note?.trim() ? ` ${input.note.trim()}` : '');
+
+      const note = await prisma.followUpNote.create({
+        data: {
+          patientId,
+          clinicianId,
+          alertId: input.alertId ?? null,
+          category: 'CALL_FOLLOW_UP',
+          content,
+          callOutcome: input.outcome,
+          callAttemptedAt: attemptedAt,
+          isDemoCall: true,
+        },
+        include: {
+          clinician: { include: { user: { select: { fullName: true } } } },
+          alert: { select: { id: true, title: true, status: true, alertType: true } },
+        },
+      });
+
+      await recordAuditLog({
+        actorUserId: req.user!.userId,
+        actorRole: req.user!.role,
+        entityType: 'CALL_FOLLOW_UP',
+        entityId: note.id,
+        action: `DEMO_CALL_${input.outcome}`,
+        summary: `Demo follow-up call logged as ${outcomeText} for ${patient.user.fullName} (ref: ${providerResult.referenceId}). No real phone call was placed.`,
+        metadata: {
+          patientId,
+          alertId: input.alertId ?? null,
+          outcome: input.outcome,
+          providerMode: providerResult.providerMode,
+          realCallPlaced: false,
+          referenceId: providerResult.referenceId,
+        },
+        ipAddress: req.ip,
+      });
+
+      res.status(201).json({
+        success: true,
+        data: {
+          note,
+          callRecord: providerResult,
+          disclaimer:
+            'Demo call workflow only. No real phone call was placed. Real automated calling requires an authorised calling provider and documented consent.',
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 clinicianRouter.get('/patients/:patientId/notes', async (req: AuthenticatedRequest, res, next) => {
   try {

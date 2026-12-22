@@ -3,15 +3,20 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bell,
+  CalendarClock,
   CheckCircle2,
   Clock,
   MessageSquarePlus,
+  PhoneCall,
+  Plus,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
-import { InlineAlert, LoadingState, Modal } from '../../components/ui/Common';
+import { InlineAlert, LoadingState, Modal, EmptyState } from '../../components/ui/Common';
 import {
   AlertStatusBadge,
+  AlertTypeBadge,
   Badge,
   MeasurementStatusBadge,
   PriorityBadge,
@@ -19,11 +24,14 @@ import {
   SourceBadge,
 } from '../../components/ui/Badge';
 import { TrendCharts } from '../../components/charts/TrendCharts';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import {
   AlertItem,
+  CallOutcome,
   FollowUpNote,
   Measurement,
+  MeasurementType,
   PatientProfile,
   ReminderItem,
   Threshold,
@@ -42,6 +50,7 @@ interface PatientDetailPayload {
 
 export function PatientDetailsPage() {
   const { patientId } = useParams<{ patientId: string }>();
+  const { t } = useLanguage();
   const [detail, setDetail] = useState<PatientDetailPayload | null>(null);
   const [trends, setTrends] = useState<TrendResponse | null>(null);
   const [granularity, setGranularity] = useState<'daily' | 'weekly' | 'monthly'>('daily');
@@ -55,6 +64,20 @@ export function PatientDetailsPage() {
 
   const [confirmTarget, setConfirmTarget] = useState<Measurement | null>(null);
   const [confirmReason, setConfirmReason] = useState('');
+
+  const [callOpen, setCallOpen] = useState(false);
+  const [callOutcome, setCallOutcome] = useState<CallOutcome>('ATTEMPTED');
+  const [callNote, setCallNote] = useState('');
+  const [callBusy, setCallBusy] = useState(false);
+
+  const [remModalOpen, setRemModalOpen] = useState(false);
+  const [remType, setRemType] = useState<MeasurementType>('SYSTOLIC_BP');
+  const [remFreqHours, setRemFreqHours] = useState(24);
+  const [remTime, setRemTime] = useState('09:00');
+  const [remFirstDelay, setRemFirstDelay] = useState(30);
+  const [remSecondDelay, setRemSecondDelay] = useState(60);
+  const [remEscDelay, setRemEscDelay] = useState(60);
+  const [remSaving, setRemSaving] = useState(false);
 
   const load = useCallback(async () => {
     if (!patientId) return;
@@ -125,6 +148,75 @@ export function PatientDetailsPage() {
     }
   };
 
+  const handleLogDemoCall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patientId) return;
+    setCallBusy(true);
+    setError(null);
+    try {
+      await api.post(`/clinician/patients/${patientId}/follow-up-calls`, {
+        outcome: callOutcome,
+        note: callNote || undefined,
+      });
+      setFeedback(t('call.savedMsg'));
+      setCallOpen(false);
+      setCallNote('');
+      setCallOutcome('ATTEMPTED');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not log demo call.');
+    } finally {
+      setCallBusy(false);
+    }
+  };
+
+  const handleSaveReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!patientId) return;
+    setRemSaving(true);
+    setError(null);
+    try {
+      await api.put('/reminders/schedule', {
+        patientId,
+        measurementType: remType,
+        expectedFrequencyHours: Number(remFreqHours),
+        scheduledTime: remTime || null,
+        firstReminderDelayMinutes: Number(remFirstDelay),
+        secondReminderDelayMinutes: Number(remSecondDelay),
+        escalationDelayMinutes: Number(remEscDelay),
+        isScheduleEnabled: true,
+      });
+      setFeedback(t('missing.assignedMsg'));
+      setRemModalOpen(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not assign reminder.');
+    } finally {
+      setRemSaving(false);
+    }
+  };
+
+  const handleRemoveReminder = async (reminderId: string) => {
+    setError(null);
+    try {
+      await api.delete(`/reminders/${reminderId}`);
+      setFeedback(t('missing.removedMsg'));
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not remove reminder.');
+    }
+  };
+
+  const openEditReminder = (r: ReminderItem) => {
+    setRemType(r.measurementType);
+    setRemFreqHours(r.expectedFrequencyHours || 24);
+    setRemTime(r.scheduledTime || '09:00');
+    setRemFirstDelay(r.firstReminderDelayMinutes ?? 30);
+    setRemSecondDelay(r.secondReminderDelayMinutes ?? 60);
+    setRemEscDelay(r.escalationDelayMinutes ?? 60);
+    setRemModalOpen(true);
+  };
+
   if (loading) {
     return (
       <DashboardLayout title="Patient Details">
@@ -151,14 +243,22 @@ export function PatientDetailsPage() {
       title={p.user?.fullName || 'Patient Profile'}
       subtitle={`${p.patientCode} · ${p.primaryCondition}`}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setCallOpen(true)}
+            className="btn-teal text-xs"
+          >
+            <PhoneCall className="h-4 w-4" />
+            {t('alerts.callPatient')}
+          </button>
           <Link to={`/clinician/thresholds?patientId=${p.id}`} className="btn-secondary text-xs">
             <SlidersHorizontal className="h-4 w-4" />
-            Configure Thresholds
+            {t('nav.thresholds')}
           </Link>
           <Link to="/clinician/patients" className="btn-secondary text-xs">
             <ArrowLeft className="h-4 w-4" />
-            Back
+            {t('common.back')}
           </Link>
         </div>
       }
@@ -222,14 +322,23 @@ export function PatientDetailsPage() {
               {detail.alerts.map((a) => (
                 <div key={a.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-bold text-navy-800">{a.title}</span>
+                      <AlertTypeBadge alertType={a.alertType} />
                       <PriorityBadge priority={a.priority} />
                     </div>
                     <AlertStatusBadge status={a.status} />
                   </div>
                   <p className="text-xs text-slate-600">
-                    <strong>{a.value} {a.unit}</strong> · Boundary: {a.thresholdSummary}
+                    {a.alertType !== 'MISSED_READING' && a.value !== null ? (
+                      <>
+                        <strong>{a.value} {a.unit}</strong> · Boundary: {a.thresholdSummary}
+                      </>
+                    ) : (
+                      <>
+                        {t('alerts.dueAt')}: {formatDateTime(a.dueAt)} · {a.thresholdSummary}
+                      </>
+                    )}
                   </p>
                   <p className="text-[11px] text-slate-400">{formatDateTime(a.createdAt)}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -256,23 +365,74 @@ export function PatientDetailsPage() {
         </div>
 
         <div className="card p-6 space-y-4">
-          <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
-            <Clock className="h-4.5 w-4.5 text-amber-600" />
-            Missing / Overdue Measurements
-          </h2>
-          <div className="space-y-2.5">
-            {detail.reminders.map((r) => (
-              <div key={r.id} className="rounded-xl border border-slate-200 p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-navy-800">
-                    {MEASUREMENT_LABELS[r.measurementType]?.label}
-                  </p>
-                  <p className="text-xs text-slate-500">{r.message}</p>
-                </div>
-                <ReminderStatusBadge status={r.status} hasData={Boolean(r.lastMeasurementAt)} />
-              </div>
-            ))}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
+              <Clock className="h-4.5 w-4.5 text-amber-600" />
+              {t('patientDash.remindersTitle')}
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setRemType('SYSTOLIC_BP');
+                setRemFreqHours(24);
+                setRemTime('09:00');
+                setRemFirstDelay(30);
+                setRemSecondDelay(60);
+                setRemEscDelay(60);
+                setRemModalOpen(true);
+              }}
+              className="btn-primary text-xs py-1.5 px-3"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('missing.assignBtn')}
+            </button>
           </div>
+          {detail.reminders.length === 0 ? (
+            <EmptyState
+              icon={Clock}
+              title={t('missing.noneAssignedClinicianTitle')}
+              description={t('missing.noneAssignedClinicianDesc')}
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {detail.reminders.map((r) => (
+                <div key={r.id} className="rounded-xl border border-slate-200 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-navy-800">
+                      {t(`measurement.${r.measurementType}` as any) || MEASUREMENT_LABELS[r.measurementType]?.label}
+                    </p>
+                    <ReminderStatusBadge status={r.status} hasData={Boolean(r.lastMeasurementAt)} />
+                  </div>
+                  <p className="text-xs text-slate-500">{r.message}</p>
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-500 pt-1">
+                    <span>
+                      {t('patientDash.everyHours')} {r.expectedFrequencyHours}h
+                      {r.scheduledTime ? ` · ${r.scheduledTime}` : ''}
+                      {r.assignedByClinician ? ` · ${t('missing.assignedBy')}: ${r.assignedByClinician.user.fullName}` : ''}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditReminder(r)}
+                        className="btn-secondary text-[11px] py-1 px-2"
+                      >
+                        <CalendarClock className="h-3 w-3" />
+                        {t('missing.configureSchedule')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveReminder(r.id)}
+                        className="btn-secondary text-[11px] py-1 px-2 text-rose-700 border-rose-200 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        {t('missing.removeBtn')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -377,9 +537,17 @@ export function PatientDetailsPage() {
           ) : (
             detail.followUpNotes.map((n) => (
               <div key={n.id} className="rounded-xl border border-slate-200 p-4 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant="blue">{n.category.replace(/_/g, ' ')}</Badge>
-                  <span className="text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={n.category === 'CALL_FOLLOW_UP' ? 'teal' : 'blue'}>
+                      {n.category.replace(/_/g, ' ')}
+                    </Badge>
+                    {n.callOutcome && <Badge variant="amber">{n.callOutcome}</Badge>}
+                    {n.isDemoCall && <Badge variant="purple">DEMO CALL</Badge>}
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    {formatDateTime(n.callAttemptedAt || n.createdAt)}
+                  </span>
                 </div>
                 <p className="text-sm text-slate-700 pt-1">{n.content}</p>
                 <p className="text-[11px] text-slate-500">— {n.clinician.user.fullName}</p>
@@ -422,6 +590,151 @@ export function PatientDetailsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={callOpen}
+        onClose={() => setCallOpen(false)}
+        title={t('call.modalTitle')}
+        description={p.user?.fullName}
+      >
+        <form onSubmit={handleLogDemoCall} className="space-y-4">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            {t('call.disclaimer')}
+          </div>
+          <div>
+            <label htmlFor="pd-call-outcome" className="label-text">{t('call.outcomeLabel')}</label>
+            <select
+              id="pd-call-outcome"
+              value={callOutcome}
+              onChange={(e) => setCallOutcome(e.target.value as CallOutcome)}
+              className="input-field"
+            >
+              <option value="ATTEMPTED">{t('call.ATTEMPTED')}</option>
+              <option value="COMPLETED">{t('call.COMPLETED')}</option>
+              <option value="UNSUCCESSFUL">{t('call.UNSUCCESSFUL')}</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="pd-call-note" className="label-text">{t('call.noteLabel')}</label>
+            <textarea
+              id="pd-call-note"
+              rows={3}
+              value={callNote}
+              onChange={(e) => setCallNote(e.target.value)}
+              className="input-field resize-none"
+              placeholder={t('call.notePlaceholder')}
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCallOpen(false)} className="btn-secondary">
+              {t('common.cancel')}
+            </button>
+            <button type="submit" disabled={callBusy} className="btn-teal">
+              <PhoneCall className="h-4 w-4" />
+              {callBusy ? t('common.saving') : t('call.saveBtn')}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={remModalOpen}
+        onClose={() => setRemModalOpen(false)}
+        title={t('missing.assignModalTitle')}
+        description={p.user?.fullName}
+      >
+        <form onSubmit={handleSaveReminder} className="space-y-4">
+          <div>
+            <label htmlFor="pd-rem-type" className="label-text">{t('entry.typeLabel')}</label>
+            <select
+              id="pd-rem-type"
+              value={remType}
+              onChange={(e) => setRemType(e.target.value as MeasurementType)}
+              className="input-field"
+            >
+              {Object.keys(MEASUREMENT_LABELS).map((k) => (
+                <option key={k} value={k}>
+                  {t(`measurement.${k}` as any)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="pd-rem-freq" className="label-text">{t('missing.frequencyHours')}</label>
+              <input
+                id="pd-rem-freq"
+                type="number"
+                min={1}
+                max={720}
+                required
+                value={remFreqHours}
+                onChange={(e) => setRemFreqHours(Number(e.target.value))}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label htmlFor="pd-rem-time" className="label-text">{t('missing.scheduledTime')}</label>
+              <input
+                id="pd-rem-time"
+                type="time"
+                value={remTime}
+                onChange={(e) => setRemTime(e.target.value)}
+                className="input-field"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="pd-rem-d1" className="label-text">{t('missing.firstDelay')}</label>
+              <input
+                id="pd-rem-d1"
+                type="number"
+                min={0}
+                max={10080}
+                required
+                value={remFirstDelay}
+                onChange={(e) => setRemFirstDelay(Number(e.target.value))}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label htmlFor="pd-rem-d2" className="label-text">{t('missing.secondDelay')}</label>
+              <input
+                id="pd-rem-d2"
+                type="number"
+                min={0}
+                max={10080}
+                required
+                value={remSecondDelay}
+                onChange={(e) => setRemSecondDelay(Number(e.target.value))}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label htmlFor="pd-rem-esc" className="label-text">{t('missing.escalationDelay')}</label>
+              <input
+                id="pd-rem-esc"
+                type="number"
+                min={0}
+                max={10080}
+                required
+                value={remEscDelay}
+                onChange={(e) => setRemEscDelay(Number(e.target.value))}
+                className="input-field"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setRemModalOpen(false)} className="btn-secondary">
+              {t('common.cancel')}
+            </button>
+            <button type="submit" disabled={remSaving} className="btn-primary">
+              {remSaving ? t('common.saving') : t('missing.saveSchedule')}
+            </button>
+          </div>
+        </form>
       </Modal>
     </DashboardLayout>
   );

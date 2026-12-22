@@ -30,6 +30,8 @@ coverage/
 .vitest/
 backend/.pgdata/
 .pgdata/
+backend/.pgdata-verify-*/
+.pgdata-verify-*/
 
 # OS & Editor
 .DS_Store

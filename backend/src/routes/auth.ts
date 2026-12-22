@@ -40,6 +40,7 @@ function formatUserResponse(user: {
   fullName: string;
   role: string;
   phone: string | null;
+  preferredLanguage?: string;
   isDemo: boolean;
   createdAt: Date;
   patientProfile: any;
@@ -51,6 +52,7 @@ function formatUserResponse(user: {
     fullName: user.fullName,
     role: user.role,
     phone: user.phone,
+    preferredLanguage: user.preferredLanguage || 'en',
     isDemo: user.isDemo,
     createdAt: user.createdAt,
     patientProfile: user.patientProfile,
@@ -83,23 +85,23 @@ authRouter.post('/register', authRateLimiter, async (req, res, next) => {
           isDemo: false,
           ...(input.role === 'PATIENT'
             ? {
-                patientProfile: {
-                  create: {
-                    patientCode: `CT-PT-${codeSuffix}${timestampPart}`,
-                    primaryCondition: input.primaryCondition?.trim() || 'General Chronic Monitoring',
-                    conditions: input.primaryCondition?.trim() ? [input.primaryCondition.trim()] : [],
-                  },
+              patientProfile: {
+                create: {
+                  patientCode: `CT-PT-${codeSuffix}${timestampPart}`,
+                  primaryCondition: input.primaryCondition?.trim() || 'General Chronic Monitoring',
+                  conditions: input.primaryCondition?.trim() ? [input.primaryCondition.trim()] : [],
                 },
-              }
+              },
+            }
             : {
-                clinicianProfile: {
-                  create: {
-                    clinicianCode: `CT-CL-${codeSuffix}${timestampPart}`,
-                    specialty: input.specialty?.trim() || 'Internal Medicine',
-                    department: input.department?.trim() || 'Remote Care',
-                  },
+              clinicianProfile: {
+                create: {
+                  clinicianCode: `CT-CL-${codeSuffix}${timestampPart}`,
+                  specialty: input.specialty?.trim() || 'Internal Medicine',
+                  department: input.department?.trim() || 'Remote Care',
                 },
-              }),
+              },
+            }),
         },
         include: {
           patientProfile: true,
@@ -224,6 +226,30 @@ authRouter.post('/logout', (_req, res) => {
     success: true,
     data: { message: 'Logged out successfully.' },
   });
+});
+
+authRouter.patch('/language', requireAuth, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const schema = z.object({ language: z.enum(['en', 'te']) });
+    const input = schema.parse(req.body);
+    const updated = await prisma.user.update({
+      where: { id: req.user!.userId },
+      data: { preferredLanguage: input.language },
+      include: {
+        patientProfile: true,
+        clinicianProfile: true,
+      },
+    });
+    res.json({
+      success: true,
+      data: {
+        preferredLanguage: updated.preferredLanguage,
+        user: formatUserResponse(updated),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 authRouter.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {

@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/ui/Common';
 import { Badge } from '../components/ui/Badge';
+import { LanguageSwitcher } from '../components/ui/LanguageSwitcher';
+import { useLanguage } from '../context/LanguageContext';
 
 const FEATURES = [
   {
@@ -56,24 +58,26 @@ const FEATURES = [
 ];
 
 export function LandingPage() {
+  const { t } = useLanguage();
   return (
     <div className="min-h-screen bg-[#f4f7fa] text-slate-900">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 py-4">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 py-4">
           <BrandLogo size="md" />
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#features" className="hover:text-brand-600 transition">Features</a>
-            <a href="#workflow" className="hover:text-brand-600 transition">How It Works</a>
-            <a href="#roles" className="hover:text-brand-600 transition">Roles</a>
-            <a href="#security" className="hover:text-brand-600 transition">Security</a>
+            <a href="#features" className="hover:text-brand-600 transition">{t('landing.featuresNav')}</a>
+            <a href="#workflow" className="hover:text-brand-600 transition">{t('landing.workflowNav')}</a>
+            <a href="#roles" className="hover:text-brand-600 transition">{t('landing.rolesNav')}</a>
+            <a href="#security" className="hover:text-brand-600 transition">{t('landing.securityNav')}</a>
           </nav>
-          <div className="flex items-center gap-2.5">
-            <Link to="/login" className="btn-secondary">
-              Sign In
+          <div className="flex items-center gap-2">
+            <LanguageSwitcher />
+            <Link to="/login" className="btn-secondary hidden sm:inline-flex">
+              {t('common.signIn')}
             </Link>
             <Link to="/login?demo=true" className="btn-primary">
-              Try Demo
+              {t('landing.tryDemo')}
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
@@ -92,29 +96,29 @@ export function LandingPage() {
         <div className="relative mx-auto grid max-w-7xl grid-cols-1 lg:grid-cols-12 gap-10 px-4 sm:px-6 lg:px-8 py-20 lg:py-24 items-center">
           <div className="lg:col-span-7 space-y-6">
             <Badge variant="teal" className="bg-tealcare-500/20 text-tealcare-200 border-tealcare-400/30">
-              Remote Monitoring for Chronic Conditions
+              {t('landing.badge')}
             </Badge>
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.08]">
-              Better Monitoring.{' '}
-              <span className="text-tealcare-300">More Connected Care.</span>
+              {t('landing.heroTitle1')}{' '}
+              <span className="text-tealcare-300">{t('landing.heroTitle2')}</span>
             </h1>
             <p className="max-w-2xl text-base sm:text-lg text-slate-200 leading-relaxed">
-              CareTrack is a full-stack remote patient monitoring platform designed to help patients with diabetes, hypertension, and heart-related chronic conditions share readings while giving authorised clinicians clear trend visibility, configurable threshold alerts, and structured follow-up workflows.
+              {t('landing.heroDesc')}
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <Link to="/login?demo=true" className="btn-teal px-6 py-3 text-sm">
-                Launch Interactive Demo
+                {t('landing.launchDemo')}
                 <ArrowRight className="h-4 w-4" />
               </Link>
               <Link
                 to="/register"
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-6 py-3 text-sm font-semibold text-white transition hover:bg-white/20"
               >
-                Create Account
+                {t('common.createAccount')}
               </Link>
             </div>
             <p className="text-xs text-slate-300/90 max-w-xl">
-              Note: CareTrack supports continuity of care and follow-up documentation. It does not diagnose medical conditions, prescribe treatments, or replace clinical assessment. All demonstration records are synthetic.
+              {t('common.disclaimerBody')}
             </p>
           </div>
 

@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Cpu, Plus, Send } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
-import { InlineAlert, LoadingState, Modal } from '../../components/ui/Common';
+import { InlineAlert, LoadingState, Modal, EmptyState } from '../../components/ui/Common';
 import { Badge, ReminderStatusBadge } from '../../components/ui/Badge';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import { Device, MeasurementType, ReminderItem } from '../../types';
 import { formatDateTime, MEASUREMENT_LABELS } from '../../lib/utils';
 
 export function DevicesRemindersPage() {
   const { user } = useAuth();
+  const { t } = useLanguage();
   const patientId = user?.patientProfile?.id;
 
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
@@ -152,34 +154,47 @@ export function DevicesRemindersPage() {
           <div>
             <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
               <Clock className="h-4.5 w-4.5 text-amber-600" />
-              Expected Measurements &amp; Missing Data Status
+              {t('patientDash.remindersTitle')}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Missing or overdue entries never trigger clinical alerts and are never treated as zero or normal readings.
+              {t('patientDash.missingNote')}
             </p>
           </div>
-          <Badge variant="amber">Separate Reminder Workflow</Badge>
+          <Badge variant="blue">{t('missing.doctorAssignedBadge')}</Badge>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {reminders.map((r) => (
-            <div key={r.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-navy-800">
-                  {MEASUREMENT_LABELS[r.measurementType]?.label}
-                </span>
-                <ReminderStatusBadge status={r.status} hasData={Boolean(r.lastMeasurementAt)} />
+        {reminders.length === 0 ? (
+          <EmptyState
+            icon={Clock}
+            title={t('missing.noneAssignedPatientTitle')}
+            description={t('missing.noneAssignedPatientDesc')}
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {reminders.map((r) => (
+              <div key={r.id} className="rounded-xl border border-slate-200 p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-sm font-bold text-navy-800">
+                    {t(`measurement.${r.measurementType}` as any) || MEASUREMENT_LABELS[r.measurementType]?.label}
+                  </span>
+                  <ReminderStatusBadge status={r.status} hasData={Boolean(r.lastMeasurementAt)} />
+                </div>
+                <p className="text-xs text-slate-600">{r.message}</p>
+                {r.assignedByClinician && (
+                  <p className="text-[11px] font-medium text-brand-700">
+                    {t('missing.assignedBy')}: {r.assignedByClinician.user.fullName}
+                  </p>
+                )}
+                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                  <span>{t('patientDash.everyHours')} {r.expectedFrequencyHours}h</span>
+                  <span>
+                    {r.lastMeasurementAt ? formatDateTime(r.lastMeasurementAt) : t('common.notYetSubmitted')}
+                  </span>
+                </div>
               </div>
-              <p className="text-xs text-slate-600">{r.message}</p>
-              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                <span>Expected every {r.expectedFrequencyHours}h</span>
-                <span>
-                  Last: {r.lastMeasurementAt ? formatDateTime(r.lastMeasurementAt) : 'Never submitted'}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Simulated Devices */}

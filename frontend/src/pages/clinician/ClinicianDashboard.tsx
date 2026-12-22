@@ -6,15 +6,17 @@ import {
   ArrowRight,
   Bell,
   Clock,
+  Mail,
   ShieldCheck,
   Users,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { InlineAlert, LoadingState, StatCard, EmptyState } from '../../components/ui/Common';
-import { AlertStatusBadge, PriorityBadge, SourceBadge } from '../../components/ui/Badge';
+import { AlertStatusBadge, AlertTypeBadge, Badge, PriorityBadge, SourceBadge } from '../../components/ui/Badge';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
-import { AlertItem, Measurement } from '../../types';
-import { formatDateTime, formatRelativeTime, MEASUREMENT_LABELS } from '../../lib/utils';
+import { AlertItem, EmailNotificationLogItem, Measurement } from '../../types';
+import { formatDateTime, formatRelativeTime } from '../../lib/utils';
 
 interface OverviewResponse {
   stats: {
@@ -23,8 +25,10 @@ interface OverviewResponse {
     patientsWithMissingMeasurements: number;
     alertsAwaitingReview: number;
   };
+  emailMode?: 'smtp' | 'demo';
   recentMeasurements: Measurement[];
   recentAlerts: AlertItem[];
+  recentEmailLogs?: EmailNotificationLogItem[];
   recentAuditLogs: Array<{
     id: string;
     action: string;
@@ -35,6 +39,7 @@ interface OverviewResponse {
 }
 
 export function ClinicianDashboard() {
+  const { t } = useLanguage();
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,20 +54,20 @@ export function ClinicianDashboard() {
 
   if (loading) {
     return (
-      <DashboardLayout title="Clinician Overview">
-        <LoadingState label="Loading monitoring overview..." />
+      <DashboardLayout title={t('clinicianDash.title')}>
+        <LoadingState label={t('clinicianDash.loading')} />
       </DashboardLayout>
     );
   }
 
   return (
     <DashboardLayout
-      title="Clinician Overview"
-      subtitle="Monitoring summary scoped strictly to your assigned patients."
+      title={t('clinicianDash.title')}
+      subtitle={t('clinicianDash.subtitle')}
       actions={
-        <Link to="/clinician/alerts" className="btn-primary">
+        <Link to="/clinician/alerts" className="btn-primary text-xs sm:text-sm">
           <Bell className="h-4 w-4" />
-          Manage Alerts
+          {t('clinicianDash.manageAlerts')}
         </Link>
       }
     >
@@ -70,30 +75,26 @@ export function ClinicianDashboard() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          label="Assigned Patients"
+          label={t('clinicianDash.assignedPatients')}
           value={data?.stats.totalAssignedPatients ?? 0}
-          subtext="Active monitoring caseload"
           icon={Users}
           accent="navy"
         />
         <StatCard
-          label="Patients With Alerts"
+          label={t('clinicianDash.patientsWithAlerts')}
           value={data?.stats.patientsWithPendingAlerts ?? 0}
-          subtext="Open threshold notifications"
           icon={AlertCircle}
           accent="red"
         />
         <StatCard
-          label="Alerts Awaiting Review"
+          label={t('clinicianDash.alertsAwaitingReview')}
           value={data?.stats.alertsAwaitingReview ?? 0}
-          subtext="New, awaiting confirmation, or acknowledged"
           icon={Bell}
           accent="amber"
         />
         <StatCard
-          label="Missing Measurements"
+          label={t('clinicianDash.missingMeasurements')}
           value={data?.stats.patientsWithMissingMeasurements ?? 0}
-          subtext="Patients with overdue reminders"
           icon={Clock}
           accent="blue"
         />
@@ -102,18 +103,18 @@ export function ClinicianDashboard() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* Recent Alerts */}
         <div className="xl:col-span-7 card p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-navy-800">Recent Threshold Alerts</h2>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-base font-bold text-navy-800">{t('clinicianDash.recentAlerts')}</h2>
             <Link to="/clinician/alerts" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline">
-              Open Alert Queue
+              {t('clinicianDash.openAlertQueue')}
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {!data || data.recentAlerts.length === 0 ? (
             <EmptyState
-              title="No active alerts"
-              description="Threshold crossings for your assigned patients will appear here."
+              title={t('clinicianDash.noActiveAlerts')}
+              description={t('clinicianDash.noActiveAlertsDesc')}
             />
           ) : (
             <div className="space-y-3">
@@ -128,12 +129,19 @@ export function ClinicianDashboard() {
                       <span className="text-sm font-bold text-navy-800">
                         {a.patient?.user.fullName}
                       </span>
+                      <AlertTypeBadge alertType={a.alertType} />
                       <PriorityBadge priority={a.priority} />
                     </div>
                     <AlertStatusBadge status={a.status} />
                   </div>
                   <p className="text-xs text-slate-600 mt-1">
-                    {a.title} · <strong>{a.value} {a.unit}</strong> ({a.thresholdSummary})
+                    {a.title}
+                    {a.alertType !== 'MISSED_READING' && a.value !== null && (
+                      <>
+                        {' '}· <strong>{a.value} {a.unit}</strong>
+                      </>
+                    )}{' '}
+                    ({a.thresholdSummary})
                   </p>
                   <p className="text-[11px] text-slate-400 mt-1">{formatDateTime(a.createdAt)}</p>
                 </Link>
@@ -147,10 +155,10 @@ export function ClinicianDashboard() {
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
               <Activity className="h-4.5 w-4.5 text-tealcare-600" />
-              Recent Measurements
+              {t('clinicianDash.recentMeasurements')}
             </h2>
             <Link to="/clinician/patients" className="text-xs font-semibold text-brand-600 hover:underline">
-              All Patients
+              {t('clinicianDash.allPatients')}
             </Link>
           </div>
 
@@ -166,7 +174,7 @@ export function ClinicianDashboard() {
                     {m.patient?.user.fullName}
                   </p>
                   <p className="text-xs text-slate-600">
-                    {MEASUREMENT_LABELS[m.type]?.short}:{' '}
+                    {t(`measurement.${m.type}.short` as any)}:{' '}
                     <span className={m.isAbnormal ? 'font-bold text-rose-700' : 'font-semibold'}>
                       {m.value} {m.unit}
                     </span>
@@ -180,11 +188,76 @@ export function ClinicianDashboard() {
         </div>
       </div>
 
+      {/* Email Notification Delivery Status */}
+      <div className="card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
+            <Mail className="h-4.5 w-4.5 text-tealcare-600" />
+            {t('email.logTitle')}
+          </h2>
+          <Badge variant={data?.emailMode === 'smtp' ? 'teal' : 'amber'}>
+            {data?.emailMode === 'smtp' ? t('email.smtpModeBadge') : t('email.demoModeBadge')}
+          </Badge>
+        </div>
+
+        {!data?.recentEmailLogs || data.recentEmailLogs.length === 0 ? (
+          <p className="text-xs text-slate-500">{t('email.empty')}</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-4 py-2.5">{t('email.recipient')}</th>
+                  <th className="px-4 py-2.5">{t('email.subject')}</th>
+                  <th className="px-4 py-2.5">{t('common.language')}</th>
+                  <th className="px-4 py-2.5">{t('common.status')}</th>
+                  <th className="px-4 py-2.5">{t('email.timestamp')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {data.recentEmailLogs.map((log) => (
+                  <tr key={log.id}>
+                    <td className="px-4 py-2.5 font-medium text-navy-800 whitespace-nowrap">
+                      {log.recipientEmail}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600 max-w-xs truncate">
+                      {log.subject}
+                      {log.errorMessage && (
+                        <span className="block text-rose-600 text-[10px]">{log.errorMessage}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 uppercase font-mono text-slate-500">
+                      {log.language}
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <Badge
+                        variant={
+                          log.status === 'SENT'
+                            ? 'teal'
+                            : log.status === 'FAILED'
+                              ? 'red'
+                              : 'amber'
+                        }
+                      >
+                        {t(`email.${log.status}` as any)}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap">
+                      {formatDateTime(log.sentAt || log.failedAt || log.createdAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Audit Activity */}
       <div className="card p-6 space-y-4">
         <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
           <ShieldCheck className="h-4.5 w-4.5 text-brand-600" />
-          Recent Monitoring Audit Trail
+          {t('clinicianDash.auditTrail')}
         </h2>
         <div className="divide-y divide-slate-100">
           {data?.recentAuditLogs.map((log) => (

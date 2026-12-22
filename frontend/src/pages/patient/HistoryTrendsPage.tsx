@@ -9,11 +9,13 @@ import {
   SourceBadge,
 } from '../../components/ui/Badge';
 import { TrendCharts } from '../../components/charts/TrendCharts';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import { Measurement, TrendResponse } from '../../types';
 import { formatDateTime, MEASUREMENT_LABELS } from '../../lib/utils';
 
 export function HistoryTrendsPage() {
+  const { t } = useLanguage();
   const [granularity, setGranularity] = useState<'daily' | 'weekly' | 'monthly'>('daily');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [sourceFilter, setSourceFilter] = useState('ALL');
@@ -93,12 +95,12 @@ export function HistoryTrendsPage() {
 
   return (
     <DashboardLayout
-      title="Measurement History & Trends"
-      subtitle="Longitudinal charts and full stored reading history with source and confirmation indicators."
+      title={t('history.title')}
+      subtitle={t('history.subtitle')}
       actions={
-        <Link to="/patient/measurements/new" className="btn-primary">
+        <Link to="/patient/measurements/new" className="btn-primary text-xs sm:text-sm">
           <PlusCircle className="h-4 w-4" />
-          Log Reading
+          {t('nav.logMeasurement')}
         </Link>
       }
     >
@@ -109,18 +111,18 @@ export function HistoryTrendsPage() {
       <div className="card p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <span className="label-text">View Granularity</span>
+            <span className="label-text">{t('history.granularity')}</span>
             <div className="inline-flex rounded-xl bg-slate-100 p-1">
               {(['daily', 'weekly', 'monthly'] as const).map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => setGranularity(g)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     granularity === g ? 'bg-white text-navy-800 shadow-sm' : 'text-slate-600'
                   }`}
                 >
-                  {g}
+                  {t(`history.${g}` as any)}
                 </button>
               ))}
             </div>

@@ -65,4 +65,5 @@ export const api = {
       method: 'PATCH',
       body: data !== undefined ? JSON.stringify(data) : undefined,
     }),
+  delete: <T>(path: string) => apiFetch<T>(path, { method: 'DELETE' }),
 };

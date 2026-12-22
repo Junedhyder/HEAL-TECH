@@ -1,23 +1,42 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Activity, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { InlineAlert } from '../../components/ui/Common';
 import { Badge } from '../../components/ui/Badge';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import { Device, MeasurementType } from '../../types';
 import { getToLocalDatetimeInputValue, MEASUREMENT_LABELS } from '../../lib/utils';
 
 type EntryMode = 'BP_PAIR' | MeasurementType;
 
+const VALID_MODES: EntryMode[] = [
+  'BP_PAIR',
+  'SYSTOLIC_BP',
+  'DIASTOLIC_BP',
+  'BLOOD_GLUCOSE',
+  'HEART_RATE',
+  'WEIGHT',
+  'OXYGEN_SATURATION',
+];
+
 export function MeasurementEntryPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { t } = useLanguage();
 
-  const [mode, setMode] = useState<EntryMode>('BP_PAIR');
+  const rawType = searchParams.get('type') as EntryMode | null;
+  const initialMode: EntryMode =
+    rawType && VALID_MODES.includes(rawType) ? rawType : 'BP_PAIR';
+
+  const [mode, setMode] = useState<EntryMode>(initialMode);
   const [systolic, setSystolic] = useState('');
   const [diastolic, setDiastolic] = useState('');
   const [value, setValue] = useState('');
-  const [unit, setUnit] = useState('mmHg');
+  const [unit, setUnit] = useState(
+    initialMode === 'BP_PAIR' ? 'mmHg' : MEASUREMENT_LABELS[initialMode].unit
+  );
   const [measuredAt, setMeasuredAt] = useState(getToLocalDatetimeInputValue());
   const [sourceType, setSourceType] = useState<'MANUAL' | 'SIMULATED_DEVICE'>('MANUAL');
   const [deviceId, setDeviceId] = useState('');
@@ -90,8 +109,8 @@ export function MeasurementEntryPage() {
       setResult({
         message:
           alertsCount > 0
-            ? `Measurement saved to PostgreSQL. ${alertsCount} threshold alert${alertsCount > 1 ? 's were' : ' was'} generated for clinician review.`
-            : 'Measurement saved successfully and evaluated against your active configured boundaries.',
+            ? `${t('entry.savedWithAlerts')} ${alertsCount}`
+            : t('entry.savedOk'),
         alertsCount,
         confirmationRequested: Boolean(res.confirmationRequested),
       });
@@ -112,8 +131,8 @@ export function MeasurementEntryPage() {
 
   return (
     <DashboardLayout
-      title="Record Health Measurement"
-      subtitle="Submit a new reading for database persistence, trend tracking, and threshold evaluation."
+      title={t('entry.title')}
+      subtitle={t('entry.subtitle')}
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <form onSubmit={handleSubmit} className="lg:col-span-8 card p-6 space-y-5">
@@ -164,7 +183,7 @@ export function MeasurementEntryPage() {
 
           <div>
             <label htmlFor="measurement-type" className="label-text">
-              Measurement Type
+              {t('entry.typeLabel')}
             </label>
             <select
               id="measurement-type"
@@ -172,13 +191,13 @@ export function MeasurementEntryPage() {
               onChange={(e) => handleModeChange(e.target.value as EntryMode)}
               className="input-field"
             >
-              <option value="BP_PAIR">Blood Pressure (Systolic + Diastolic Pair)</option>
-              <option value="SYSTOLIC_BP">Systolic Blood Pressure</option>
-              <option value="DIASTOLIC_BP">Diastolic Blood Pressure</option>
-              <option value="BLOOD_GLUCOSE">Blood Glucose</option>
-              <option value="HEART_RATE">Heart Rate</option>
-              <option value="WEIGHT">Weight</option>
-              <option value="OXYGEN_SATURATION">Oxygen Saturation (SpO2)</option>
+              <option value="BP_PAIR">{t('measurement.BP_PAIR')}</option>
+              <option value="SYSTOLIC_BP">{t('measurement.SYSTOLIC_BP')}</option>
+              <option value="DIASTOLIC_BP">{t('measurement.DIASTOLIC_BP')}</option>
+              <option value="BLOOD_GLUCOSE">{t('measurement.BLOOD_GLUCOSE')}</option>
+              <option value="HEART_RATE">{t('measurement.HEART_RATE')}</option>
+              <option value="WEIGHT">{t('measurement.WEIGHT')}</option>
+              <option value="OXYGEN_SATURATION">{t('measurement.OXYGEN_SATURATION')}</option>
             </select>
           </div>
 
@@ -321,10 +340,10 @@ export function MeasurementEntryPage() {
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button type="button" onClick={() => navigate('/patient')} className="btn-secondary">
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="submit" disabled={submitting} className="btn-primary px-6">
-              {submitting ? 'Saving & Evaluating...' : 'Save Measurement'}
+              {submitting ? t('entry.savingBtn') : t('entry.saveBtn')}
             </button>
           </div>
         </form>

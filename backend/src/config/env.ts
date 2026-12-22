@@ -28,6 +28,22 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(60),
   API_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60 * 1000),
   API_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(600),
+  REMINDER_JOB_INTERVAL_MS: z.coerce.number().int().min(5000).default(60000),
+  REMINDER_JOB_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v !== 'false'),
+  // Configurable email provider (falls back to DEMO_MODE if unset or incomplete)
+  EMAIL_MODE: z.enum(['demo', 'smtp']).default('demo'),
+  EMAIL_FROM: z.string().default('CareTrack Demo <noreply@caretrack.local>'),
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().optional(),
+  SMTP_SECURE: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -46,3 +62,7 @@ if (env.NODE_ENV === 'production' && env.JWT_SECRET.startsWith('dev-only-')) {
 export const allowedOrigins = env.CORS_ORIGIN.split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+
+export const isSmtpConfigured = Boolean(
+  env.EMAIL_MODE === 'smtp' && env.SMTP_HOST && env.SMTP_PORT && env.EMAIL_FROM
+);

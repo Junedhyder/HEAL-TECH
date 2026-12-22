@@ -15,32 +15,35 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
+import { TranslationKey } from '../../i18n/translations';
 import { BrandLogo, DisclaimerBanner } from '../ui/Common';
 import { Badge } from '../ui/Badge';
+import { LanguageSwitcher } from '../ui/LanguageSwitcher';
 import { cn } from '../../lib/utils';
 
 interface NavItem {
   to: string;
-  label: string;
+  labelKey: TranslationKey;
   icon: React.ComponentType<{ className?: string }>;
   end?: boolean;
 }
 
 const PATIENT_NAV: NavItem[] = [
-  { to: '/patient', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/patient/measurements/new', label: 'Log Measurement', icon: PlusCircle },
-  { to: '/patient/history', label: 'History & Trends', icon: LineChart },
-  { to: '/patient/alerts', label: 'Alerts & Confirmations', icon: Bell },
-  { to: '/patient/devices', label: 'Reminders & Devices', icon: Cpu },
-  { to: '/patient/profile', label: 'Profile Settings', icon: User },
+  { to: '/patient', labelKey: 'nav.dashboard', icon: LayoutDashboard, end: true },
+  { to: '/patient/measurements/new', labelKey: 'nav.logMeasurement', icon: PlusCircle },
+  { to: '/patient/history', labelKey: 'nav.historyTrends', icon: LineChart },
+  { to: '/patient/alerts', labelKey: 'nav.alertsConfirmations', icon: Bell },
+  { to: '/patient/devices', labelKey: 'nav.remindersDevices', icon: Cpu },
+  { to: '/patient/profile', labelKey: 'nav.profileSettings', icon: User },
 ];
 
 const CLINICIAN_NAV: NavItem[] = [
-  { to: '/clinician', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/clinician/patients', label: 'Patients', icon: Users },
-  { to: '/clinician/alerts', label: 'Alert Management', icon: Bell },
-  { to: '/clinician/thresholds', label: 'Thresholds', icon: SlidersHorizontal },
-  { to: '/clinician/reminders', label: 'Missing Data', icon: Clock },
+  { to: '/clinician', labelKey: 'nav.overview', icon: LayoutDashboard, end: true },
+  { to: '/clinician/patients', labelKey: 'nav.patients', icon: Users },
+  { to: '/clinician/alerts', labelKey: 'nav.alertManagement', icon: Bell },
+  { to: '/clinician/thresholds', labelKey: 'nav.thresholds', icon: SlidersHorizontal },
+  { to: '/clinician/reminders', labelKey: 'nav.missingData', icon: Clock },
 ];
 
 export function DashboardLayout({
@@ -55,6 +58,7 @@ export function DashboardLayout({
   actions?: React.ReactNode;
 }) {
   const { user, logout } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -82,7 +86,7 @@ export function DashboardLayout({
       <div className="px-4 py-4">
         <div className="rounded-xl bg-white/5 border border-white/10 px-3.5 py-2.5">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-tealcare-300">
-            {isClinician ? 'Clinician Workspace' : 'Patient Portal'}
+            {isClinician ? t('nav.clinicianWorkspace') : t('nav.patientPortal')}
           </p>
           <p className="mt-0.5 text-sm font-semibold text-white truncate">{user?.fullName}</p>
           <p className="text-[11px] text-slate-300 truncate">
@@ -112,17 +116,21 @@ export function DashboardLayout({
               }
             >
               <Icon className="h-4.5 w-4.5 shrink-0" />
-              <span>{item.label}</span>
+              <span className="truncate">{t(item.labelKey)}</span>
             </NavLink>
           );
         })}
       </nav>
 
-      <div className="p-4 border-t border-white/10 space-y-2">
+      <div className="p-4 border-t border-white/10 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium text-slate-300">{t('common.language')}</span>
+          <LanguageSwitcher dark />
+        </div>
         {user?.isDemo && (
           <div className="rounded-xl bg-tealcare-500/15 border border-tealcare-400/30 px-3 py-2 text-[11px] text-tealcare-100">
-            <span className="font-semibold">Synthetic Demo Mode</span>
-            <p className="text-tealcare-200/80 mt-0.5">Not real clinical records.</p>
+            <span className="font-semibold">{t('common.syntheticDemoMode')}</span>
+            <p className="text-tealcare-200/80 mt-0.5">{t('common.notRealClinicalRecords')}</p>
           </div>
         )}
         <button
@@ -130,7 +138,7 @@ export function DashboardLayout({
           className="flex w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
         >
           <LogOut className="h-4 w-4" />
-          Sign Out
+          {t('common.signOut')}
         </button>
       </div>
     </div>
@@ -158,7 +166,7 @@ export function DashboardLayout({
 
       {/* Main Content */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200/80 bg-white/95 px-4 sm:px-6 lg:px-8 py-4 backdrop-blur">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 sm:px-6 lg:px-8 py-3.5 backdrop-blur">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -170,12 +178,15 @@ export function DashboardLayout({
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-lg sm:text-xl font-bold text-navy-800 truncate">{title}</h1>
-                {user?.isDemo && <Badge variant="teal">Synthetic Demo</Badge>}
+                {user?.isDemo && <Badge variant="teal">{t('common.syntheticDemo')}</Badge>}
               </div>
               {subtitle && <p className="text-xs sm:text-sm text-slate-500 truncate">{subtitle}</p>}
             </div>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">{actions}</div>
+          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+            <LanguageSwitcher className="hidden sm:inline-flex" />
+            {actions}
+          </div>
         </header>
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 space-y-6 max-w-[1440px] w-full mx-auto">

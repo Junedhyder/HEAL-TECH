@@ -8,9 +8,11 @@ export type MeasurementType =
   | 'OXYGEN_SATURATION';
 export type MeasurementSource = 'MANUAL' | 'DEVICE' | 'SIMULATED_DEVICE';
 export type MeasurementStatus = 'SUBMITTED' | 'AWAITING_CONFIRMATION' | 'CONFIRMED' | 'DISPUTED';
+export type AlertType = 'THRESHOLD_BREACH' | 'MISSED_READING';
 export type AlertPriority = 'LOW' | 'MODERATE' | 'HIGH' | 'URGENT';
 export type AlertStatus = 'NEW' | 'AWAITING_CONFIRMATION' | 'ACKNOWLEDGED' | 'REVIEWED' | 'CLOSED';
 export type ReminderStatus = 'PENDING' | 'OVERDUE' | 'SUBMITTED' | 'AWAITING_CONFIRMATION' | 'DISMISSED';
+export type CallOutcome = 'ATTEMPTED' | 'COMPLETED' | 'UNSUCCESSFUL';
 
 export interface PatientProfile {
   id: string;
@@ -31,11 +33,15 @@ export interface PatientProfile {
     isDemo?: boolean;
   };
   assignments?: Array<{
+    isPrimary?: boolean;
+    assignedAt?: string;
     clinician: {
       id: string;
+      clinicianCode?: string;
       specialty: string;
       department: string;
-      user: { fullName: string; email: string };
+      title?: string;
+      user: { fullName: string; email: string; phone?: string | null };
     };
   }>;
 }
@@ -56,6 +62,7 @@ export interface AuthUser {
   fullName: string;
   role: UserRole;
   phone: string | null;
+  preferredLanguage?: 'en' | 'te';
   isDemo: boolean;
   createdAt: string;
   patientProfile: PatientProfile | null;
@@ -127,18 +134,70 @@ export interface Threshold {
   configuredBy?: { user: { fullName: string } };
 }
 
+export type EmailDeliveryStatus = 'DEMO_MODE' | 'SENT' | 'FAILED' | 'SKIPPED';
+
+export interface EmailNotificationLogItem {
+  id: string;
+  recipientEmail: string;
+  recipientRole: UserRole;
+  patientId: string | null;
+  reminderId: string | null;
+  alertId: string | null;
+  templateType: string;
+  language: string;
+  subject: string;
+  bodyPreview: string;
+  status: EmailDeliveryStatus;
+  providerName: string;
+  providerMsgId: string | null;
+  errorMessage: string | null;
+  sentAt: string | null;
+  failedAt: string | null;
+  createdAt: string;
+  patient?: { id: string; patientCode: string; user: { fullName: string } } | null;
+}
+
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  patientId: string | null;
+  reminderId: string | null;
+  alertId: string | null;
+  type: 'REMINDER_FIRST' | 'REMINDER_SECOND' | 'ESCALATION_MISSED_READING' | 'CALL_FOLLOW_UP';
+  title: string;
+  message: string;
+  isRead: boolean;
+  readAt: string | null;
+  acknowledgedAt?: string | null;
+  createdAt: string;
+  metadata?: Record<string, any> | null;
+  patient?: { id: string; patientCode: string; user: { fullName: string } } | null;
+  reminder?: {
+    id: string;
+    measurementType: MeasurementType;
+    status: ReminderStatus;
+    dueAt: string;
+    reminderAttempts: number;
+    acknowledgedAt?: string | null;
+  } | null;
+  alert?: { id: string; alertType: AlertType; status: AlertStatus; title: string } | null;
+}
+
 export interface AlertItem {
   id: string;
+  alertType?: AlertType;
   patientId: string;
-  measurementId: string;
+  measurementId: string | null;
   thresholdId: string | null;
+  reminderId?: string | null;
+  dueAt?: string | null;
   title: string;
   message: string;
   measurementType: MeasurementType;
-  value: number;
-  unit: string;
+  value: number | null;
+  unit: string | null;
   thresholdSummary: string;
-  breachDirection: 'ABOVE_UPPER' | 'BELOW_LOWER';
+  breachDirection: 'ABOVE_UPPER' | 'BELOW_LOWER' | null;
   priority: AlertPriority;
   status: AlertStatus;
   acknowledgedAt: string | null;
@@ -146,8 +205,19 @@ export interface AlertItem {
   closedAt: string | null;
   resolutionNote: string | null;
   createdAt: string;
-  patient?: { id?: string; patientCode?: string; user: { fullName: string; email?: string } };
-  measurement?: Measurement;
+  patient?: { id?: string; patientCode?: string; user: { fullName: string; email?: string; phone?: string | null } };
+  measurement?: Measurement | null;
+  reminder?: {
+    id: string;
+    measurementType: MeasurementType;
+    dueAt: string;
+    reminderAttempts: number;
+    firstRemindedAt: string | null;
+    secondRemindedAt: string | null;
+    escalatedAt: string | null;
+    scheduledTime: string | null;
+    status: ReminderStatus;
+  } | null;
   assignedClinician?: { user: { fullName: string } } | null;
   acknowledgedBy?: { user: { fullName: string } } | null;
   reviewedBy?: { user: { fullName: string } } | null;
@@ -157,12 +227,29 @@ export interface AlertItem {
 export interface ReminderItem {
   id: string;
   patientId: string;
+  assignedByClinicianId?: string | null;
+  assignedByClinician?: {
+    id: string;
+    specialty?: string;
+    user: { fullName: string };
+  } | null;
   measurementType: MeasurementType;
   expectedFrequencyHours: number;
+  scheduledTime?: string | null;
+  firstReminderDelayMinutes?: number;
+  secondReminderDelayMinutes?: number;
+  escalationDelayMinutes?: number;
+  isScheduleEnabled?: boolean;
+  reminderAttempts?: number;
   dueAt: string;
   status: ReminderStatus;
   lastMeasurementAt: string | null;
   lastRemindedAt: string | null;
+  firstRemindedAt?: string | null;
+  secondRemindedAt?: string | null;
+  acknowledgedAt?: string | null;
+  escalatedAt?: string | null;
+  cancelledAt?: string | null;
   message: string;
   dataState: {
     code: 'NO_MEASUREMENT' | 'PENDING' | 'SUBMITTED' | 'AWAITING_CONFIRMATION' | 'OVERDUE' | 'DISMISSED';
@@ -181,11 +268,14 @@ export interface FollowUpNote {
   id: string;
   patientId: string;
   alertId: string | null;
-  category: 'FOLLOW_UP' | 'THRESHOLD_REVIEW' | 'MISSING_DATA_OUTREACH' | 'GENERAL';
+  category: 'FOLLOW_UP' | 'THRESHOLD_REVIEW' | 'MISSING_DATA_OUTREACH' | 'CALL_FOLLOW_UP' | 'GENERAL';
   content: string;
+  callOutcome?: CallOutcome | null;
+  callAttemptedAt?: string | null;
+  isDemoCall?: boolean;
   createdAt: string;
   clinician: { user: { fullName: string } };
-  alert?: { id: string; title: string; status: AlertStatus } | null;
+  alert?: { id: string; title: string; status: AlertStatus; alertType?: AlertType } | null;
 }
 
 export interface TrendResponse {

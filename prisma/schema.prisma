@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../backend/node_modules/.prisma/client"
 }
 
 datasource db {
@@ -48,6 +49,11 @@ enum DeviceStatus {
   SIMULATED
 }
 
+enum AlertType {
+  THRESHOLD_BREACH
+  MISSED_READING
+}
+
 enum AlertPriority {
   LOW
   MODERATE
@@ -78,7 +84,28 @@ enum FollowUpCategory {
   FOLLOW_UP
   THRESHOLD_REVIEW
   MISSING_DATA_OUTREACH
+  CALL_FOLLOW_UP
   GENERAL
+}
+
+enum CallOutcome {
+  ATTEMPTED
+  COMPLETED
+  UNSUCCESSFUL
+}
+
+enum NotificationType {
+  REMINDER_FIRST
+  REMINDER_SECOND
+  ESCALATION_MISSED_READING
+  CALL_FOLLOW_UP
+}
+
+enum EmailDeliveryStatus {
+  DEMO_MODE
+  SENT
+  FAILED
+  SKIPPED
 }
 
 enum ReminderStatus {
@@ -90,23 +117,26 @@ enum ReminderStatus {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  fullName     String
-  role         UserRole
-  phone        String?
-  isActive     Boolean  @default(true)
-  isDemo       Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                String   @id @default(cuid())
+  email             String   @unique
+  passwordHash      String
+  fullName          String
+  role              UserRole
+  phone             String?
+  preferredLanguage String   @default("en")
+  isActive          Boolean  @default(true)
+  isDemo            Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  patientProfile        PatientProfile?
-  clinicianProfile      ClinicianProfile?
-  recordedMeasurements  Measurement[]             @relation("RecordedByUser")
+  patientProfile         PatientProfile?
+  clinicianProfile       ClinicianProfile?
+  recordedMeasurements   Measurement[]             @relation("RecordedByUser")
   requestedConfirmations MeasurementConfirmation[] @relation("ConfirmationRequestedBy")
   respondedConfirmations MeasurementConfirmation[] @relation("ConfirmationRespondedBy")
-  auditLogs             AuditLog[]
+  auditLogs              AuditLog[]
+  notifications          InAppNotification[]
+  emailLogs              EmailNotificationLog[]
 
   @@index([role])
   @@index([isDemo])
@@ -134,6 +164,8 @@ model PatientProfile {
   alerts        Alert[]
   followUpNotes FollowUpNote[]
   reminders     Reminder[]
+  notifications InAppNotification[]
+  emailLogs     EmailNotificationLog[]
 
   @@index([primaryCondition])
 }
@@ -157,6 +189,7 @@ model ClinicianProfile {
   reviewedAlerts       Alert[]                      @relation("ReviewedAlerts")
   closedAlerts         Alert[]                      @relation("ClosedAlerts")
   followUpNotes        FollowUpNote[]
+  assignedReminders    Reminder[]                   @relation("AssignedReminders")
 }
 
 model PatientClinicianAssignment {
@@ -254,20 +287,24 @@ model Threshold {
 }
 
 model Alert {
-  id                  String          @id @default(cuid())
+  id                  String           @id @default(cuid())
+  alertType           AlertType        @default(THRESHOLD_BREACH)
   patientId           String
-  measurementId       String
+  measurementId       String?
   thresholdId         String?
+  reminderId          String?
+  escalationKey       String?          @unique
+  dueAt               DateTime?
   assignedClinicianId String?
   title               String
   message             String
   measurementType     MeasurementType
-  value               Float
-  unit                String
+  value               Float?
+  unit                String?
   thresholdSummary    String
-  breachDirection     BreachDirection
-  priority            AlertPriority   @default(MODERATE)
-  status              AlertStatus     @default(NEW)
+  breachDirection     BreachDirection?
+  priority            AlertPriority    @default(MODERATE)
+  status              AlertStatus      @default(NEW)
   acknowledgedAt      DateTime?
   acknowledgedById    String?
   reviewedAt          DateTime?
@@ -275,21 +312,25 @@ model Alert {
   closedAt            DateTime?
   closedById          String?
   resolutionNote      String?
-  createdAt           DateTime        @default(now())
-  updatedAt           DateTime        @updatedAt
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
-  patient           PatientProfile    @relation(fields: [patientId], references: [id], onDelete: Cascade)
-  measurement       Measurement       @relation(fields: [measurementId], references: [id], onDelete: Cascade)
-  threshold         Threshold?        @relation(fields: [thresholdId], references: [id], onDelete: SetNull)
-  assignedClinician ClinicianProfile? @relation("AssignedClinicianAlerts", fields: [assignedClinicianId], references: [id], onDelete: SetNull)
-  acknowledgedBy    ClinicianProfile? @relation("AcknowledgedAlerts", fields: [acknowledgedById], references: [id], onDelete: SetNull)
-  reviewedBy        ClinicianProfile? @relation("ReviewedAlerts", fields: [reviewedById], references: [id], onDelete: SetNull)
-  closedBy          ClinicianProfile? @relation("ClosedAlerts", fields: [closedById], references: [id], onDelete: SetNull)
+  patient           PatientProfile         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  measurement       Measurement?           @relation(fields: [measurementId], references: [id], onDelete: Cascade)
+  threshold         Threshold?             @relation(fields: [thresholdId], references: [id], onDelete: SetNull)
+  reminder          Reminder?              @relation(fields: [reminderId], references: [id], onDelete: SetNull)
+  assignedClinician ClinicianProfile?      @relation("AssignedClinicianAlerts", fields: [assignedClinicianId], references: [id], onDelete: SetNull)
+  acknowledgedBy    ClinicianProfile?      @relation("AcknowledgedAlerts", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  reviewedBy        ClinicianProfile?      @relation("ReviewedAlerts", fields: [reviewedById], references: [id], onDelete: SetNull)
+  closedBy          ClinicianProfile?      @relation("ClosedAlerts", fields: [closedById], references: [id], onDelete: SetNull)
   followUpNotes     FollowUpNote[]
+  notifications     InAppNotification[]
+  emailLogs         EmailNotificationLog[]
 
   @@unique([measurementId, thresholdId])
   @@index([patientId, status])
   @@index([assignedClinicianId, status])
+  @@index([alertType, status])
   @@index([status, priority, createdAt])
 }
 
@@ -315,14 +356,17 @@ model MeasurementConfirmation {
 }
 
 model FollowUpNote {
-  id          String           @id @default(cuid())
-  patientId   String
-  clinicianId String
-  alertId     String?
-  category    FollowUpCategory @default(FOLLOW_UP)
-  content     String
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  id              String           @id @default(cuid())
+  patientId       String
+  clinicianId     String
+  alertId         String?
+  category        FollowUpCategory @default(FOLLOW_UP)
+  content         String
+  callOutcome     CallOutcome?
+  callAttemptedAt DateTime?
+  isDemoCall      Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   patient   PatientProfile   @relation(fields: [patientId], references: [id], onDelete: Cascade)
   clinician ClinicianProfile @relation(fields: [clinicianId], references: [id], onDelete: Cascade)
@@ -330,6 +374,7 @@ model FollowUpNote {
 
   @@index([patientId, createdAt])
   @@index([alertId])
+  @@index([callOutcome])
 }
 
 model AuditLog {
@@ -352,20 +397,95 @@ model AuditLog {
 }
 
 model Reminder {
-  id                     String          @id @default(cuid())
-  patientId              String
-  measurementType        MeasurementType
-  expectedFrequencyHours Int             @default(24)
-  dueAt                  DateTime
-  status                 ReminderStatus  @default(PENDING)
-  lastMeasurementAt      DateTime?
-  lastRemindedAt         DateTime?
-  message                String
-  createdAt              DateTime        @default(now())
-  updatedAt              DateTime        @updatedAt
+  id                         String          @id @default(cuid())
+  patientId                  String
+  assignedByClinicianId      String?
+  measurementType            MeasurementType
+  expectedFrequencyHours     Int             @default(24)
+  scheduledTime              String?
+  firstReminderDelayMinutes  Int             @default(30)
+  secondReminderDelayMinutes Int             @default(60)
+  escalationDelayMinutes     Int             @default(60)
+  dueAt                      DateTime
+  status                     ReminderStatus  @default(PENDING)
+  isScheduleEnabled          Boolean         @default(true)
+  reminderAttempts           Int             @default(0)
+  lastMeasurementAt          DateTime?
+  lastRemindedAt             DateTime?
+  firstRemindedAt            DateTime?
+  secondRemindedAt           DateTime?
+  acknowledgedAt             DateTime?
+  escalatedAt                DateTime?
+  cancelledAt                DateTime?
+  message                    String
+  createdAt                  DateTime        @default(now())
+  updatedAt                  DateTime        @updatedAt
 
-  patient PatientProfile @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patient             PatientProfile         @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  assignedByClinician ClinicianProfile?      @relation("AssignedReminders", fields: [assignedByClinicianId], references: [id], onDelete: SetNull)
+  alerts              Alert[]
+  notifications       InAppNotification[]
+  emailLogs           EmailNotificationLog[]
 
   @@unique([patientId, measurementType])
   @@index([status, dueAt])
+  @@index([isScheduleEnabled, dueAt])
+  @@index([assignedByClinicianId])
+}
+
+model InAppNotification {
+  id             String           @id @default(cuid())
+  userId         String
+  patientId      String?
+  reminderId     String?
+  alertId        String?
+  type           NotificationType
+  title          String
+  message        String
+  dedupeKey      String           @unique
+  isRead         Boolean          @default(false)
+  readAt         DateTime?
+  acknowledgedAt DateTime?
+  cancelled      Boolean          @default(false)
+  metadata       Json?
+  createdAt      DateTime         @default(now())
+
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  patient  PatientProfile? @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  reminder Reminder?       @relation(fields: [reminderId], references: [id], onDelete: SetNull)
+  alert    Alert?          @relation(fields: [alertId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead, cancelled, createdAt])
+  @@index([reminderId, cancelled])
+}
+
+model EmailNotificationLog {
+  id             String              @id @default(cuid())
+  recipientEmail String
+  recipientRole  UserRole
+  userId         String?
+  patientId      String?
+  reminderId     String?
+  alertId        String?
+  templateType   String
+  language       String              @default("en")
+  subject        String
+  bodyPreview    String
+  status         EmailDeliveryStatus @default(DEMO_MODE)
+  providerName   String              @default("DemoEmailLogger")
+  providerMsgId  String?
+  errorMessage   String?
+  dedupeKey      String?             @unique
+  sentAt         DateTime?
+  failedAt       DateTime?
+  createdAt      DateTime            @default(now())
+
+  user     User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  patient  PatientProfile? @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  reminder Reminder?       @relation(fields: [reminderId], references: [id], onDelete: SetNull)
+  alert    Alert?          @relation(fields: [alertId], references: [id], onDelete: SetNull)
+
+  @@index([patientId, createdAt])
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
 }

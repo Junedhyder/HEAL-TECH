@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
+import { Save, Stethoscope } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { InlineAlert, LoadingState } from '../../components/ui/Common';
+import { Badge } from '../../components/ui/Badge';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import { PatientProfile } from '../../types';
 
 export function PatientProfilePage() {
   const { refreshUser } = useAuth();
+  const { t } = useLanguage();
   const [profile, setProfile] = useState<PatientProfile | null>(null);
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -163,6 +166,43 @@ export function PatientProfilePage() {
             </button>
           </div>
         </form>
+
+        {/* Assigned Care Team */}
+        <div className="card p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-base font-bold text-navy-800 flex items-center gap-2">
+              <Stethoscope className="h-4.5 w-4.5 text-brand-600" />
+              {t('patientDash.assignedCareTeam')}
+            </h2>
+            <Badge variant={(profile?.assignments?.length ?? 0) > 0 ? 'teal' : 'amber'}>
+              {(profile?.assignments?.length ?? 0) > 0
+                ? t('patientDash.connected')
+                : t('common.unassigned')}
+            </Badge>
+          </div>
+          {!profile?.assignments || profile.assignments.length === 0 ? (
+            <p className="text-sm text-slate-500">{t('patientDash.noClinicianDesc')}</p>
+          ) : (
+            <div className="space-y-2.5">
+              {profile.assignments.map((a) => (
+                <div
+                  key={a.clinician.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-navy-800">{a.clinician.user.fullName}</p>
+                    <p className="text-xs text-slate-600">
+                      {a.clinician.specialty}
+                      {a.clinician.department ? ` · ${a.clinician.department}` : ''}
+                    </p>
+                    <p className="text-xs text-slate-400">{a.clinician.user.email}</p>
+                  </div>
+                  {a.isPrimary && <Badge variant="blue">{t('common.primary')}</Badge>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </DashboardLayout>
   );

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Activity, AlertCircle, Info, Loader2, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useLanguage } from '../../context/LanguageContext';
 
 export function BrandLogo({ dark = false, size = 'md' }: { dark?: boolean; size?: 'sm' | 'md' | 'lg' }) {
   const iconBox =
@@ -102,6 +103,7 @@ export function LoadingState({ label = 'Loading data...' }: { label?: string }) 
 }
 
 export function DisclaimerBanner({ compact = false }: { compact?: boolean }) {
+  const { t } = useLanguage();
   return (
     <div
       className={cn(
@@ -111,8 +113,7 @@ export function DisclaimerBanner({ compact = false }: { compact?: boolean }) {
     >
       <Info className="h-4 w-4 shrink-0 text-brand-600 mt-0.5" />
       <p>
-        <strong className="font-semibold">Demonstration Notice:</strong> CareTrack displays synthetic demo data and clinician-configured demonstration boundaries to support continuity of care and follow-up. It does{' '}
-        <strong>not</strong> diagnose diseases, prescribe medication, or replace clinical assessment.
+        <strong className="font-semibold">{t('common.disclaimerTitle')}</strong> {t('common.disclaimerBody')}
       </p>
     </div>
   );

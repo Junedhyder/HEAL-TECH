@@ -11,6 +11,7 @@ import { patientRouter } from './routes/patient.js';
 import { clinicianRouter } from './routes/clinician.js';
 import { devicesRouter } from './routes/devices.js';
 import { remindersRouter } from './routes/reminders.js';
+import { notificationsRouter } from './routes/notifications.js';
 
 export function createApp() {
   const app = express();
@@ -55,6 +56,7 @@ export function createApp() {
   app.use('/api/clinician', clinicianRouter);
   app.use('/api/devices', devicesRouter);
   app.use('/api/reminders', remindersRouter);
+  app.use('/api/notifications', notificationsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

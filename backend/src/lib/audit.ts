@@ -5,15 +5,19 @@ export interface AuditInput {
   actorUserId?: string | null;
   actorRole?: string | null;
   entityType:
-    | 'ALERT'
-    | 'MEASUREMENT'
-    | 'THRESHOLD'
-    | 'CONFIRMATION'
-    | 'REMINDER'
-    | 'DEVICE'
-    | 'AUTH'
-    | 'PROFILE'
-    | 'FOLLOW_UP_NOTE';
+  | 'ALERT'
+  | 'MEASUREMENT'
+  | 'THRESHOLD'
+  | 'CONFIRMATION'
+  | 'REMINDER'
+  | 'DEVICE'
+  | 'AUTH'
+  | 'PROFILE'
+  | 'FOLLOW_UP_NOTE'
+  | 'ASSIGNMENT'
+  | 'NOTIFICATION'
+  | 'EMAIL'
+  | 'CALL_FOLLOW_UP';
   entityId: string;
   action: string;
   summary: string;

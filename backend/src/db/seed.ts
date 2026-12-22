@@ -2,13 +2,8 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { PrismaClient, MeasurementType, MeasurementSource } from '@prisma/client';
-import { hashPassword } from '../lib/auth.js';
-import { evaluateMeasurementAlerts } from '../services/alertEngine.js';
-import { syncPatientReminders } from '../services/reminderService.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 
@@ -20,198 +15,144 @@ function resolveSeedPassword(): string {
     return fromEnv;
   }
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('DEMO_SEED_PASSWORD environment variable must be set when seeding in production.');
+    throw new Error('Set DEMO_SEED_PASSWORD (at least 8 characters) in your environment when seeding in production.');
   }
-  // Local synthetic demo default only — documented in README for local exhibition use.
-  return ['CareTrack', 'Demo', '2026!'].join('');
+  throw new Error('Set DEMO_SEED_PASSWORD (at least 8 characters) in your .env file.');
 }
 
+// Never returns a future time
 function daysAgo(days: number, hour = 8, minute = 30): Date {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() - days);
   d.setUTCHours(hour, minute, 0, 0);
-  return d;
+  const now = new Date();
+  return d > now ? now : d;
+}
+
+const demoEmails = [
+  'clinician.demo@caretrack.local',
+  'dr.chen@caretrack.local',
+  'patient.demo@caretrack.local',
+  'meera.nair@caretrack.local',
+  'rohan.verma@caretrack.local',
+  'elena.rossi@caretrack.local',
+  'kavya.singh@caretrack.local',
+];
+
+// Delete child records first, then parents, so the seed can be run again
+async function cleanDemoData() {
+  const users = await prisma.user.findMany({
+    where: { email: { in: demoEmails } },
+    include: { patientProfile: true, clinicianProfile: true },
+  });
+  const userIds = users.map((u) => u.id);
+  const patientIds = users.flatMap((u) => (u.patientProfile ? [u.patientProfile.id] : []));
+  const clinicianIds = users.flatMap((u) => (u.clinicianProfile ? [u.clinicianProfile.id] : []));
+  const byPatient = { patientId: { in: patientIds } };
+
+  await prisma.auditLog.deleteMany({ where: { actor: { id: { in: userIds } } } });
+  await prisma.emailNotificationLog.deleteMany({
+    where: {
+      OR: [{ userId: { in: userIds } }, { patientId: { in: patientIds } }],
+    },
+  });
+  await prisma.inAppNotification.deleteMany({
+    where: {
+      OR: [{ userId: { in: userIds } }, { patientId: { in: patientIds } }],
+    },
+  });
+  await prisma.followUpNote.deleteMany({ where: byPatient });
+  await prisma.measurementConfirmation.deleteMany({
+    where: { measurement: { patientId: { in: patientIds } } },
+  });
+  await prisma.alert.deleteMany({ where: byPatient });
+  await prisma.reminder.deleteMany({ where: byPatient });
+  await prisma.measurement.deleteMany({ where: byPatient });
+  await prisma.threshold.deleteMany({ where: byPatient });
+  await prisma.device.deleteMany({ where: byPatient });
+  await prisma.patientClinicianAssignment.deleteMany({ where: byPatient });
+  await prisma.patientProfile.deleteMany({ where: { id: { in: patientIds } } });
+  await prisma.clinicianProfile.deleteMany({ where: { id: { in: clinicianIds } } });
+  await prisma.user.deleteMany({ where: { id: { in: userIds } } });
 }
 
 async function seed() {
   console.log('Seeding CareTrack synthetic demonstration database...');
-  const demoPassword = resolveSeedPassword();
-  const passwordHash = await hashPassword(demoPassword);
 
-  // Clean existing demo records in safe dependency order for idempotent re-seeding
-  const demoEmails = [
-    'clinician.demo@caretrack.local',
-    'dr.chen@caretrack.local',
-    'patient.demo@caretrack.local',
-    'meera.nair@caretrack.local',
-    'rohan.verma@caretrack.local',
-    'elena.rossi@caretrack.local',
-  ];
+  // Imported here so that .env is already loaded
+  const { hashPassword } = await import('../lib/auth.js');
+  const { evaluateMeasurementAlerts } = await import('../services/alertEngine.js');
+  const { syncPatientReminders } = await import('../services/reminderService.js');
 
-  await prisma.auditLog.deleteMany({
-    where: {
-      actor: {
-        email: { in: demoEmails },
-      },
-    },
-  });
-  await prisma.user.deleteMany({
-    where: { email: { in: demoEmails } },
-  });
+  const passwordHash = await hashPassword(resolveSeedPassword());
+  await cleanDemoData();
 
   // 1. Clinicians
-  const mayaUser = await prisma.user.create({
-    data: {
-      email: 'clinician.demo@caretrack.local',
-      passwordHash,
-      fullName: 'Dr. Maya Patel',
-      role: 'CLINICIAN',
-      phone: '+1-555-0101',
-      isDemo: true,
-      clinicianProfile: {
-        create: {
-          clinicianCode: 'CT-CL-2001',
-          specialty: 'Cardiology & Chronic Care',
-          department: 'Remote Monitoring Unit',
-          title: 'Dr.',
-          licenseNumber: 'DEMO-MD-2001',
+  async function createClinician(
+    email: string, fullName: string, phone: string, code: string,
+    specialty: string, department: string, license: string,
+  ) {
+    const user = await prisma.user.create({
+      data: {
+        email, passwordHash, fullName, phone, role: 'CLINICIAN', isDemo: true,
+        clinicianProfile: {
+          create: { clinicianCode: code, specialty, department, title: 'Dr.', licenseNumber: license },
         },
       },
-    },
-    include: { clinicianProfile: true },
-  });
-  const mayaProfile = mayaUser.clinicianProfile!;
+      include: { clinicianProfile: true },
+    });
+    return user.clinicianProfile!;
+  }
 
-  const chenUser = await prisma.user.create({
-    data: {
-      email: 'dr.chen@caretrack.local',
-      passwordHash,
-      fullName: 'Dr. Daniel Chen',
-      role: 'CLINICIAN',
-      phone: '+1-555-0102',
-      isDemo: true,
-      clinicianProfile: {
-        create: {
-          clinicianCode: 'CT-CL-2002',
-          specialty: 'Internal Medicine',
-          department: 'Outpatient Clinic B',
-          title: 'Dr.',
-          licenseNumber: 'DEMO-MD-2002',
-        },
+  const mayaProfile = await createClinician('clinician.demo@caretrack.local', 'Dr. Maya Patel', '+1-555-0101',
+    'CT-CL-2001', 'Cardiology & Chronic Care', 'Remote Monitoring Unit', 'DEMO-MD-2001');
+  const chenProfile = await createClinician('dr.chen@caretrack.local', 'Dr. Daniel Chen', '+1-555-0102',
+    'CT-CL-2002', 'Internal Medicine', 'Outpatient Clinic B', 'DEMO-MD-2002');
+
+  // 2. Patients
+  async function createPatient(
+    email: string, fullName: string, phone: string,
+    profile: {
+      patientCode: string; dateOfBirth: Date; sex: string; primaryCondition: string;
+      conditions: string[]; address: string; emergencyContact: string; monitoringPlanNotes: string;
+    },
+  ) {
+    const user = await prisma.user.create({
+      data: {
+        email, passwordHash, fullName, phone, role: 'PATIENT', isDemo: true,
+        patientProfile: { create: profile },
       },
-    },
-    include: { clinicianProfile: true },
-  });
-  const chenProfile = chenUser.clinicianProfile!;
+      include: { patientProfile: true },
+    });
+    return { userId: user.id, id: user.patientProfile!.id };
+  }
 
-  // 2. Demo Patient 1: Aarav Sharma (assigned to Dr. Maya Patel)
-  const aaravUser = await prisma.user.create({
-    data: {
-      email: 'patient.demo@caretrack.local',
-      passwordHash,
-      fullName: 'Aarav Sharma',
-      role: 'PATIENT',
-      phone: '+1-555-0201',
-      isDemo: true,
-      patientProfile: {
-        create: {
-          patientCode: 'CT-PT-1001',
-          dateOfBirth: new Date('1978-04-14T00:00:00.000Z'),
-          sex: 'Male',
-          primaryCondition: 'Hypertension & Type 2 Diabetes',
-          conditions: ['Hypertension', 'Type 2 Diabetes'],
-          address: '42 Demo Park Avenue (Synthetic)',
-          emergencyContact: 'Priya Sharma — +1-555-0299',
-          monitoringPlanNotes:
-            'SYNTHETIC DEMO PLAN: Log daily blood pressure, blood glucose, and resting heart rate. Demo thresholds are not clinical advice.',
-        },
-      },
-    },
-    include: { patientProfile: true },
+  const aarav = await createPatient('patient.demo@caretrack.local', 'Aarav Sharma', '+1-555-0201', {
+    patientCode: 'CT-PT-1001', dateOfBirth: new Date('1978-04-14T00:00:00.000Z'), sex: 'Male',
+    primaryCondition: 'Hypertension & Type 2 Diabetes', conditions: ['Hypertension', 'Type 2 Diabetes'],
+    address: '42 Demo Park Avenue (Synthetic)', emergencyContact: 'Priya Sharma — +1-555-0299',
+    monitoringPlanNotes: 'SYNTHETIC DEMO PLAN: Log daily blood pressure, blood glucose, and resting heart rate. Demo thresholds are not clinical advice.',
   });
-  const aarav = aaravUser.patientProfile!;
-
-  // 3. Demo Patient 2: Meera Nair (assigned to Dr. Maya Patel)
-  const meeraUser = await prisma.user.create({
-    data: {
-      email: 'meera.nair@caretrack.local',
-      passwordHash,
-      fullName: 'Meera Nair',
-      role: 'PATIENT',
-      phone: '+1-555-0202',
-      isDemo: true,
-      patientProfile: {
-        create: {
-          patientCode: 'CT-PT-1002',
-          dateOfBirth: new Date('1966-11-03T00:00:00.000Z'),
-          sex: 'Female',
-          primaryCondition: 'Chronic Heart Failure',
-          conditions: ['Chronic Heart Failure', 'Hypertension'],
-          address: '18 Harborview Lane (Synthetic)',
-          emergencyContact: 'Arjun Nair — +1-555-0298',
-          monitoringPlanNotes:
-            'SYNTHETIC DEMO PLAN: Monitor daily weight, blood pressure, heart rate, and SpO2.',
-        },
-      },
-    },
-    include: { patientProfile: true },
+  const meera = await createPatient('meera.nair@caretrack.local', 'Meera Nair', '+1-555-0202', {
+    patientCode: 'CT-PT-1002', dateOfBirth: new Date('1966-11-03T00:00:00.000Z'), sex: 'Female',
+    primaryCondition: 'Chronic Heart Failure', conditions: ['Chronic Heart Failure', 'Hypertension'],
+    address: '18 Harborview Lane (Synthetic)', emergencyContact: 'Arjun Nair — +1-555-0298',
+    monitoringPlanNotes: 'SYNTHETIC DEMO PLAN: Monitor daily weight, blood pressure, heart rate, and SpO2.',
   });
-  const meera = meeraUser.patientProfile!;
-
-  // 4. Demo Patient 3: Rohan Verma (assigned to Dr. Maya Patel)
-  const rohanUser = await prisma.user.create({
-    data: {
-      email: 'rohan.verma@caretrack.local',
-      passwordHash,
-      fullName: 'Rohan Verma',
-      role: 'PATIENT',
-      phone: '+1-555-0203',
-      isDemo: true,
-      patientProfile: {
-        create: {
-          patientCode: 'CT-PT-1003',
-          dateOfBirth: new Date('1984-07-22T00:00:00.000Z'),
-          sex: 'Male',
-          primaryCondition: 'Type 2 Diabetes',
-          conditions: ['Type 2 Diabetes'],
-          address: '90 Cedar Court (Synthetic)',
-          emergencyContact: 'Neha Verma — +1-555-0297',
-          monitoringPlanNotes:
-            'SYNTHETIC DEMO PLAN: Track fasting blood glucose and weekly weight.',
-        },
-      },
-    },
-    include: { patientProfile: true },
+  const rohan = await createPatient('rohan.verma@caretrack.local', 'Rohan Verma', '+1-555-0203', {
+    patientCode: 'CT-PT-1003', dateOfBirth: new Date('1984-07-22T00:00:00.000Z'), sex: 'Male',
+    primaryCondition: 'Type 2 Diabetes', conditions: ['Type 2 Diabetes'],
+    address: '90 Cedar Court (Synthetic)', emergencyContact: 'Neha Verma — +1-555-0297',
+    monitoringPlanNotes: 'SYNTHETIC DEMO PLAN: Track fasting blood glucose and weekly weight.',
   });
-  const rohan = rohanUser.patientProfile!;
-
-  // 5. Demo Patient 4: Elena Rossi (assigned ONLY to Dr. Daniel Chen for isolation testing)
-  const elenaUser = await prisma.user.create({
-    data: {
-      email: 'elena.rossi@caretrack.local',
-      passwordHash,
-      fullName: 'Elena Rossi',
-      role: 'PATIENT',
-      phone: '+1-555-0204',
-      isDemo: true,
-      patientProfile: {
-        create: {
-          patientCode: 'CT-PT-1004',
-          dateOfBirth: new Date('1972-02-19T00:00:00.000Z'),
-          sex: 'Female',
-          primaryCondition: 'Hypertension',
-          conditions: ['Hypertension'],
-          address: '15 Oak Terrace (Synthetic)',
-          emergencyContact: 'Marco Rossi — +1-555-0296',
-          monitoringPlanNotes: 'SYNTHETIC DEMO PLAN: Assigned to Dr. Chen only.',
-        },
-      },
-    },
-    include: { patientProfile: true },
+  const elena = await createPatient('elena.rossi@caretrack.local', 'Elena Rossi', '+1-555-0204', {
+    patientCode: 'CT-PT-1004', dateOfBirth: new Date('1972-02-19T00:00:00.000Z'), sex: 'Female',
+    primaryCondition: 'Hypertension', conditions: ['Hypertension'],
+    address: '15 Oak Terrace (Synthetic)', emergencyContact: 'Marco Rossi — +1-555-0296',
+    monitoringPlanNotes: 'SYNTHETIC DEMO PLAN: Assigned to Dr. Chen only.',
   });
-  const elena = elenaUser.patientProfile!;
 
-  // Assignments
+  // 3. Assignments (Elena only to Dr. Chen, for isolation testing)
   await prisma.patientClinicianAssignment.createMany({
     data: [
       { patientId: aarav.id, clinicianId: mayaProfile.id, isPrimary: true, active: true },
@@ -221,216 +162,114 @@ async function seed() {
     ],
   });
 
-  // Simulated Devices for Aarav
+  // 4. Simulated devices for Aarav
+  const simDevice = {
+    patientId: aarav.id, manufacturer: 'CareTrack SimLab (DEMO)',
+    status: 'SIMULATED' as const, isSimulated: true,
+  };
   const bpDevice = await prisma.device.create({
-    data: {
-      deviceCode: 'SIM-BP-1001',
-      patientId: aarav.id,
-      name: 'Simulated Blood Pressure Monitor',
-      manufacturer: 'CareTrack SimLab (DEMO)',
-      model: 'SimCuff-BP200',
-      deviceType: 'BP_MONITOR',
-      status: 'SIMULATED',
-      isSimulated: true,
-      lastSyncAt: daysAgo(1, 9, 0),
-    },
+    data: { ...simDevice, deviceCode: 'SIM-BP-1001', name: 'Simulated Blood Pressure Monitor', model: 'SimCuff-BP200', deviceType: 'BP_MONITOR', lastSyncAt: daysAgo(1, 9, 0) },
   });
-
   const glucoseDevice = await prisma.device.create({
-    data: {
-      deviceCode: 'SIM-GLU-1001',
-      patientId: aarav.id,
-      name: 'Simulated Glucose Meter',
-      manufacturer: 'CareTrack SimLab (DEMO)',
-      model: 'SimGluco-G5',
-      deviceType: 'GLUCOSE_METER',
-      status: 'SIMULATED',
-      isSimulated: true,
-      lastSyncAt: daysAgo(1, 7, 30),
-    },
+    data: { ...simDevice, deviceCode: 'SIM-GLU-1001', name: 'Simulated Glucose Meter', model: 'SimGluco-G5', deviceType: 'GLUCOSE_METER', lastSyncAt: daysAgo(1, 7, 30) },
   });
-
   const hrDevice = await prisma.device.create({
-    data: {
-      deviceCode: 'SIM-HR-1001',
-      patientId: aarav.id,
-      name: 'Simulated Heart Rate Device',
-      manufacturer: 'CareTrack SimLab (DEMO)',
-      model: 'SimPulse-HR3',
-      deviceType: 'HEART_RATE_MONITOR',
-      status: 'SIMULATED',
-      isSimulated: true,
-      lastSyncAt: daysAgo(0, 7, 15),
-    },
+    data: { ...simDevice, deviceCode: 'SIM-HR-1001', name: 'Simulated Heart Rate Device', model: 'SimPulse-HR3', deviceType: 'HEART_RATE_MONITOR', lastSyncAt: daysAgo(0, 7, 15) },
   });
 
-  // Demo Thresholds (explicitly labelled demonstration defaults, per-patient!)
-  const aaravThresholds: Array<{
-    type: MeasurementType;
-    lower: number | null;
-    upper: number | null;
-    unit: string;
-    priority: 'LOW' | 'MODERATE' | 'HIGH' | 'URGENT';
-    label: string;
-    requiresConfirmation: boolean;
-  }> = [
-    { type: 'SYSTOLIC_BP', lower: 95, upper: 138, unit: 'mmHg', priority: 'HIGH', label: 'Demo BP Monitoring Range (Systolic)', requiresConfirmation: true },
-    { type: 'DIASTOLIC_BP', lower: 60, upper: 88, unit: 'mmHg', priority: 'MODERATE', label: 'Demo BP Monitoring Range (Diastolic)', requiresConfirmation: false },
-    { type: 'BLOOD_GLUCOSE', lower: 75, upper: 165, unit: 'mg/dL', priority: 'HIGH', label: 'Demo Glucose Monitoring Range', requiresConfirmation: false },
-    { type: 'HEART_RATE', lower: 52, upper: 100, unit: 'bpm', priority: 'MODERATE', label: 'Demo Resting Heart Rate Range', requiresConfirmation: false },
-    { type: 'OXYGEN_SATURATION', lower: 93, upper: null, unit: '%', priority: 'URGENT', label: 'Demo SpO2 Lower Boundary', requiresConfirmation: true },
-  ];
+  // 5. Per-patient demo thresholds
+  type Priority = 'LOW' | 'MODERATE' | 'HIGH' | 'URGENT';
+  const threshold = (
+    patientId: typeof aarav.id, configuredById: typeof mayaProfile.id,
+    measurementType: MeasurementType, lowerBound: number | null, upperBound: number | null,
+    unit: string, priority: Priority, label: string, requiresConfirmation = false,
+  ) => ({
+    patientId, configuredById, measurementType, lowerBound, upperBound,
+    unit, priority, label, requiresConfirmation, isActive: true, isDemoDefault: true,
+  });
+  const maya = mayaProfile.id;
 
-  for (const t of aaravThresholds) {
-    await prisma.threshold.create({
-      data: {
-        patientId: aarav.id,
-        measurementType: t.type,
-        lowerBound: t.lower,
-        upperBound: t.upper,
-        unit: t.unit,
-        priority: t.priority,
-        label: t.label,
-        requiresConfirmation: t.requiresConfirmation,
-        isActive: true,
-        isDemoDefault: true,
-        configuredById: mayaProfile.id,
-      },
-    });
-  }
-
-  // Distinct per-patient thresholds for Meera (demonstrates no universal hardcoded threshold)
   await prisma.threshold.createMany({
     data: [
-      { patientId: meera.id, measurementType: 'SYSTOLIC_BP', lowerBound: 90, upperBound: 130, unit: 'mmHg', priority: 'HIGH', label: 'Demo Heart-Care Systolic Range', requiresConfirmation: false, isActive: true, isDemoDefault: true, configuredById: mayaProfile.id },
-      { patientId: meera.id, measurementType: 'HEART_RATE', lowerBound: 55, upperBound: 95, unit: 'bpm', priority: 'HIGH', label: 'Demo Heart-Care HR Range', requiresConfirmation: false, isActive: true, isDemoDefault: true, configuredById: mayaProfile.id },
-      { patientId: meera.id, measurementType: 'OXYGEN_SATURATION', lowerBound: 94, upperBound: null, unit: '%', priority: 'URGENT', label: 'Demo Heart-Care SpO2 Boundary', requiresConfirmation: true, isActive: true, isDemoDefault: true, configuredById: mayaProfile.id },
-      { patientId: rohan.id, measurementType: 'BLOOD_GLUCOSE', lowerBound: 80, upperBound: 155, unit: 'mg/dL', priority: 'MODERATE', label: 'Demo Glucose Target Window', requiresConfirmation: false, isActive: true, isDemoDefault: true, configuredById: mayaProfile.id },
-      { patientId: elena.id, measurementType: 'SYSTOLIC_BP', lowerBound: 95, upperBound: 135, unit: 'mmHg', priority: 'MODERATE', label: 'Demo Isolated Patient Range', requiresConfirmation: false, isActive: true, isDemoDefault: true, configuredById: chenProfile.id },
+      threshold(aarav.id, maya, 'SYSTOLIC_BP', 95, 138, 'mmHg', 'HIGH', 'Demo BP Monitoring Range (Systolic)', true),
+      threshold(aarav.id, maya, 'DIASTOLIC_BP', 60, 88, 'mmHg', 'MODERATE', 'Demo BP Monitoring Range (Diastolic)'),
+      threshold(aarav.id, maya, 'BLOOD_GLUCOSE', 75, 165, 'mg/dL', 'HIGH', 'Demo Glucose Monitoring Range'),
+      threshold(aarav.id, maya, 'HEART_RATE', 52, 100, 'bpm', 'MODERATE', 'Demo Resting Heart Rate Range'),
+      threshold(aarav.id, maya, 'OXYGEN_SATURATION', 93, null, '%', 'URGENT', 'Demo SpO2 Lower Boundary', true),
+      threshold(meera.id, maya, 'SYSTOLIC_BP', 90, 130, 'mmHg', 'HIGH', 'Demo Heart-Care Systolic Range'),
+      threshold(meera.id, maya, 'HEART_RATE', 55, 95, 'bpm', 'HIGH', 'Demo Heart-Care HR Range'),
+      threshold(meera.id, maya, 'OXYGEN_SATURATION', 94, null, '%', 'URGENT', 'Demo Heart-Care SpO2 Boundary', true),
+      threshold(rohan.id, maya, 'BLOOD_GLUCOSE', 80, 155, 'mg/dL', 'MODERATE', 'Demo Glucose Target Window'),
+      threshold(elena.id, chenProfile.id, 'SYSTOLIC_BP', 95, 135, 'mmHg', 'MODERATE', 'Demo Isolated Patient Range'),
     ],
   });
 
-  // 14 days of synthetic readings for Aarav Sharma (mix of MANUAL and SIMULATED_DEVICE)
-  const bpSeries = [
-    { d: 13, sys: 124, dia: 78, src: 'MANUAL' as MeasurementSource },
-    { d: 12, sys: 128, dia: 80, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 10, sys: 126, dia: 79, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 9, sys: 131, dia: 82, src: 'MANUAL' as MeasurementSource },
-    { d: 7, sys: 129, dia: 81, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 6, sys: 134, dia: 83, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 4, sys: 127, dia: 79, src: 'MANUAL' as MeasurementSource },
-    { d: 2, sys: 132, dia: 82, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 1, sys: 146, dia: 92, src: 'SIMULATED_DEVICE' as MeasurementSource }, // Crosses threshold -> alert + awaiting confirmation!
-  ];
-
-  for (let i = 0; i < bpSeries.length; i++) {
-    const p = bpSeries[i];
-    const groupId = `demo-bp-aarav-${i}`;
-    const measuredAt = daysAgo(p.d, 8, 30);
-    const sys = await prisma.measurement.create({
-      data: {
-        patientId: aarav.id,
-        deviceId: p.src === 'SIMULATED_DEVICE' ? bpDevice.id : null,
-        recordedByUserId: aaravUser.id,
-        type: 'SYSTOLIC_BP',
-        value: p.sys,
-        unit: 'mmHg',
-        measuredAt,
-        sourceType: p.src,
-        externalReadingId: p.src === 'SIMULATED_DEVICE' ? `SIM-DEMO-SYS-${i}` : null,
-        notes: p.src === 'SIMULATED_DEVICE' ? 'DEMO DEVICE DATA — synthetic reading' : 'Synthetic morning reading',
-        readingGroupId: groupId,
-        isDemoData: true,
-      },
-    });
-    const dia = await prisma.measurement.create({
-      data: {
-        patientId: aarav.id,
-        deviceId: p.src === 'SIMULATED_DEVICE' ? bpDevice.id : null,
-        recordedByUserId: aaravUser.id,
-        type: 'DIASTOLIC_BP',
-        value: p.dia,
-        unit: 'mmHg',
-        measuredAt,
-        sourceType: p.src,
-        externalReadingId: p.src === 'SIMULATED_DEVICE' ? `SIM-DEMO-DIA-${i}` : null,
-        notes: p.src === 'SIMULATED_DEVICE' ? 'DEMO DEVICE DATA — synthetic reading' : 'Synthetic morning reading',
-        readingGroupId: groupId,
-        isDemoData: true,
-      },
-    });
-    await evaluateMeasurementAlerts(sys, { actorUserId: aaravUser.id, actorRole: 'PATIENT' });
-    await evaluateMeasurementAlerts(dia, { actorUserId: aaravUser.id, actorRole: 'PATIENT' });
-  }
-
-  const glucoseSeries = [
-    { d: 13, val: 118, src: 'MANUAL' as MeasurementSource },
-    { d: 11, val: 126, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 9, val: 132, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 7, val: 121, src: 'MANUAL' as MeasurementSource },
-    { d: 5, val: 145, src: 'SIMULATED_DEVICE' as MeasurementSource },
-    { d: 3, val: 178, src: 'SIMULATED_DEVICE' as MeasurementSource }, // Crosses threshold -> alert!
-    { d: 1, val: 134, src: 'MANUAL' as MeasurementSource },
-  ];
-
-  for (let i = 0; i < glucoseSeries.length; i++) {
-    const g = glucoseSeries[i];
+  // Create a reading and (by default) run the alert engine on it
+  async function addReading(
+    patient: typeof aarav, type: MeasurementType, value: number, unit: string,
+    measuredAt: Date, sourceType: MeasurementSource,
+    extra: { deviceId?: typeof bpDevice.id; externalReadingId?: string; notes?: string; readingGroupId?: string } = {},
+    evaluate = true,
+  ) {
     const m = await prisma.measurement.create({
       data: {
-        patientId: aarav.id,
-        deviceId: g.src === 'SIMULATED_DEVICE' ? glucoseDevice.id : null,
-        recordedByUserId: aaravUser.id,
-        type: 'BLOOD_GLUCOSE',
-        value: g.val,
-        unit: 'mg/dL',
-        measuredAt: daysAgo(g.d, 7, 15),
-        sourceType: g.src,
-        externalReadingId: g.src === 'SIMULATED_DEVICE' ? `SIM-DEMO-GLU-${i}` : null,
-        notes: g.src === 'SIMULATED_DEVICE' ? 'DEMO DEVICE DATA — fasting synthetic log' : 'Synthetic fasting glucose',
-        isDemoData: true,
+        patientId: patient.id, recordedByUserId: patient.userId,
+        type, value, unit, measuredAt, sourceType, isDemoData: true, ...extra,
       },
     });
-    await evaluateMeasurementAlerts(m, { actorUserId: aaravUser.id, actorRole: 'PATIENT' });
+    if (evaluate) {
+      await evaluateMeasurementAlerts(m, { actorUserId: patient.userId, actorRole: 'PATIENT' });
+    }
   }
 
+  // 6. Aarav: blood pressure [daysAgo, systolic, diastolic, fromDevice]
+  const bpSeries: Array<[number, number, number, boolean]> = [
+    [13, 124, 78, false], [12, 128, 80, true], [10, 126, 79, true],
+    [9, 131, 82, false], [7, 129, 81, true], [6, 134, 83, true],
+    [4, 127, 79, false], [2, 132, 82, true], [1, 146, 92, true], // last one crosses the limit
+  ];
+  for (const [i, [d, sys, dia, isSim]] of bpSeries.entries()) {
+    const measuredAt = daysAgo(d, 8, 30);
+    const source: MeasurementSource = isSim ? 'SIMULATED_DEVICE' : 'MANUAL';
+    for (const [type, value, code] of [['SYSTOLIC_BP', sys, 'SYS'], ['DIASTOLIC_BP', dia, 'DIA']] as const) {
+      await addReading(aarav, type, value, 'mmHg', measuredAt, source, {
+        deviceId: isSim ? bpDevice.id : undefined,
+        externalReadingId: isSim ? `SIM-DEMO-${code}-${i}` : undefined,
+        notes: isSim ? 'DEMO DEVICE DATA — synthetic reading' : 'Synthetic morning reading',
+        readingGroupId: `demo-bp-aarav-${i}`,
+      });
+    }
+  }
+
+  // 7. Aarav: glucose [daysAgo, value, fromDevice]
+  const glucoseSeries: Array<[number, number, boolean]> = [
+    [13, 118, false], [11, 126, true], [9, 132, true], [7, 121, false],
+    [5, 145, true], [3, 178, true], [1, 134, false],
+  ];
+  for (const [i, [d, val, isSim]] of glucoseSeries.entries()) {
+    await addReading(aarav, 'BLOOD_GLUCOSE', val, 'mg/dL', daysAgo(d, 7, 15), isSim ? 'SIMULATED_DEVICE' : 'MANUAL', {
+      deviceId: isSim ? glucoseDevice.id : undefined,
+      externalReadingId: isSim ? `SIM-DEMO-GLU-${i}` : undefined,
+      notes: isSim ? 'DEMO DEVICE DATA — fasting synthetic log' : 'Synthetic fasting glucose',
+    });
+  }
+
+  // 8. Aarav: heart rate
   const hrSeries = [70, 74, 68, 76, 72, 79, 73, 71];
-  for (let i = 0; i < hrSeries.length; i++) {
-    const dAgo = (hrSeries.length - 1 - i) * 2;
+  for (const [i, value] of hrSeries.entries()) {
     const isSim = i % 2 === 0;
-    const m = await prisma.measurement.create({
-      data: {
-        patientId: aarav.id,
-        deviceId: isSim ? hrDevice.id : null,
-        recordedByUserId: aaravUser.id,
-        type: 'HEART_RATE',
-        value: hrSeries[i],
-        unit: 'bpm',
-        measuredAt: daysAgo(dAgo, 9, 0),
-        sourceType: isSim ? 'SIMULATED_DEVICE' : 'MANUAL',
-        externalReadingId: isSim ? `SIM-DEMO-HR-${i}` : null,
+    await addReading(aarav, 'HEART_RATE', value, 'bpm', daysAgo((hrSeries.length - 1 - i) * 2, 9, 0),
+      isSim ? 'SIMULATED_DEVICE' : 'MANUAL', {
+        deviceId: isSim ? hrDevice.id : undefined,
+        externalReadingId: isSim ? `SIM-DEMO-HR-${i}` : undefined,
         notes: isSim ? 'DEMO DEVICE DATA — resting pulse' : 'Synthetic manual pulse check',
-        isDemoData: true,
-      },
-    });
-    await evaluateMeasurementAlerts(m, { actorUserId: aaravUser.id, actorRole: 'PATIENT' });
+      });
   }
 
-  // Older weight reading so reminder shows OVERDUE; NO SpO2 reading intentionally to show "No measurement submitted"!
-  await prisma.measurement.create({
-    data: {
-      patientId: aarav.id,
-      recordedByUserId: aaravUser.id,
-      type: 'WEIGHT',
-      value: 76.4,
-      unit: 'kg',
-      measuredAt: daysAgo(6, 7, 0),
-      sourceType: 'MANUAL',
-      notes: 'Synthetic baseline weight',
-      isDemoData: true,
-    },
-  });
+  // Old weight reading (shows OVERDUE); no SpO2 on purpose (shows missing data)
+  await addReading(aarav, 'WEIGHT', 76.4, 'kg', daysAgo(6, 7, 0), 'MANUAL', { notes: 'Synthetic baseline weight' }, false);
 
-  // Acknowledge the older glucose alert for Aarav to showcase workflow states
+  // 9. Acknowledge the glucose alert to show workflow states
   const oldGlucoseAlert = await prisma.alert.findFirst({
     where: { patientId: aarav.id, measurementType: 'BLOOD_GLUCOSE' },
   });
@@ -444,92 +283,105 @@ async function seed() {
         resolutionNote: 'Monitoring synthetic trend; patient asked to log next morning fasting reading.',
       },
     });
-
     await prisma.followUpNote.create({
       data: {
         patientId: aarav.id,
         clinicianId: mayaProfile.id,
         alertId: oldGlucoseAlert.id,
         category: 'FOLLOW_UP',
-        content:
-          'Synthetic follow-up note: Reviewed elevated demo glucose entry. Next reading returned closer to configured demonstration window.',
+        content: 'Synthetic follow-up note: Reviewed elevated demo glucose entry. Next reading returned closer to configured demonstration window.',
       },
     });
   }
 
-  // Readings for Meera Nair
-  const meeraBp = await prisma.measurement.create({
+  // 10. Other patients
+  await addReading(meera, 'SYSTOLIC_BP', 142, 'mmHg', daysAgo(1, 10, 0), 'MANUAL', { notes: 'Synthetic demo reading' });
+  await addReading(meera, 'HEART_RATE', 82, 'bpm', daysAgo(1, 10, 5), 'MANUAL', {}, false);
+  await addReading(rohan, 'BLOOD_GLUCOSE', 118, 'mg/dL', daysAgo(3, 7, 45), 'MANUAL', { notes: 'Synthetic demo reading' }, false);
+  await addReading(elena, 'SYSTOLIC_BP', 148, 'mmHg', daysAgo(1, 8, 0), 'MANUAL', { notes: 'Synthetic isolated patient reading' });
+
+  // 11. Doctor-assigned measurement reminders (per-patient, NOT universal defaults!)
+  const assignReminder = async (
+    patientId: string,
+    clinicianId: string,
+    measurementType: MeasurementType,
+    expectedFrequencyHours: number,
+    scheduledTime: string
+  ) => {
+    await prisma.reminder.create({
+      data: {
+        patientId,
+        assignedByClinicianId: clinicianId,
+        measurementType,
+        expectedFrequencyHours,
+        scheduledTime,
+        dueAt: new Date(),
+        status: 'PENDING',
+        isScheduleEnabled: true,
+        message: `Scheduled ${measurementType} reading every ${expectedFrequencyHours}h.`,
+      },
+    });
+  };
+
+  // Aarav Sharma (assigned by Dr. Maya Patel)
+  await assignReminder(aarav.id, mayaProfile.id, 'SYSTOLIC_BP', 24, '08:30');
+  await assignReminder(aarav.id, mayaProfile.id, 'BLOOD_GLUCOSE', 24, '07:30');
+  await assignReminder(aarav.id, mayaProfile.id, 'HEART_RATE', 24, '09:00');
+  await assignReminder(aarav.id, mayaProfile.id, 'WEIGHT', 72, '07:00');
+  await assignReminder(aarav.id, mayaProfile.id, 'OXYGEN_SATURATION', 48, '09:00');
+
+  // Meera Nair (Chronic Heart Failure — assigned by Dr. Maya Patel)
+  await assignReminder(meera.id, mayaProfile.id, 'SYSTOLIC_BP', 24, '09:00');
+  await assignReminder(meera.id, mayaProfile.id, 'HEART_RATE', 24, '09:00');
+  await assignReminder(meera.id, mayaProfile.id, 'WEIGHT', 24, '07:00');
+  await assignReminder(meera.id, mayaProfile.id, 'OXYGEN_SATURATION', 24, '20:00');
+
+  // Rohan Verma (Type 2 Diabetes — assigned by Dr. Maya Patel)
+  await assignReminder(rohan.id, mayaProfile.id, 'BLOOD_GLUCOSE', 24, '07:45');
+  await assignReminder(rohan.id, mayaProfile.id, 'WEIGHT', 72, '07:30');
+
+  // Elena Rossi (Hypertension — assigned by Dr. Daniel Chen)
+  await assignReminder(elena.id, chenProfile.id, 'SYSTOLIC_BP', 24, '08:00');
+  await assignReminder(elena.id, chenProfile.id, 'DIASTOLIC_BP', 24, '08:00');
+
+  for (const p of [aarav, meera, rohan, elena]) {
+    await syncPatientReminders(p.id);
+  }
+  const { runMissedReadingCheck } = await import('../services/reminderService.js');
+  await runMissedReadingCheck(new Date());
+
+  // Also seed an unassigned synthetic patient so judges can test Search -> Assign immediately
+  const unassignedUser = await prisma.user.create({
     data: {
-      patientId: meera.id,
-      recordedByUserId: meeraUser.id,
-      type: 'SYSTOLIC_BP',
-      value: 142,
-      unit: 'mmHg',
-      measuredAt: daysAgo(1, 10, 0),
-      sourceType: 'MANUAL',
-      notes: 'Synthetic demo reading',
-      isDemoData: true,
+      email: 'kavya.singh@caretrack.local',
+      passwordHash,
+      fullName: 'Kavya Singh',
+      phone: '+1-555-0205',
+      role: 'PATIENT',
+      isDemo: true,
+      patientProfile: {
+        create: {
+          patientCode: 'CT-PT-1005',
+          dateOfBirth: new Date('1989-09-12T00:00:00.000Z'),
+          sex: 'Female',
+          primaryCondition: 'Hypertension',
+          conditions: ['Hypertension'],
+          address: '77 Lakeview Drive (Synthetic)',
+          emergencyContact: 'Vikram Singh — +1-555-0295',
+          monitoringPlanNotes: 'SYNTHETIC UNASSIGNED DEMO PATIENT: Ready to be searched and assigned by a clinician.',
+        },
+      },
     },
   });
-  await evaluateMeasurementAlerts(meeraBp, { actorUserId: meeraUser.id, actorRole: 'PATIENT' });
+  void unassignedUser;
 
-  await prisma.measurement.create({
-    data: {
-      patientId: meera.id,
-      recordedByUserId: meeraUser.id,
-      type: 'HEART_RATE',
-      value: 82,
-      unit: 'bpm',
-      measuredAt: daysAgo(1, 10, 5),
-      sourceType: 'MANUAL',
-      isDemoData: true,
-    },
-  });
-
-  // Readings for Rohan Verma (within configured demo range, older so overdue reminder visible)
-  await prisma.measurement.create({
-    data: {
-      patientId: rohan.id,
-      recordedByUserId: rohanUser.id,
-      type: 'BLOOD_GLUCOSE',
-      value: 118,
-      unit: 'mg/dL',
-      measuredAt: daysAgo(3, 7, 45),
-      sourceType: 'MANUAL',
-      notes: 'Synthetic demo reading',
-      isDemoData: true,
-    },
-  });
-
-  // Reading for Elena Rossi (isolated patient assigned to Dr. Chen only)
-  const elenaBp = await prisma.measurement.create({
-    data: {
-      patientId: elena.id,
-      recordedByUserId: elenaUser.id,
-      type: 'SYSTOLIC_BP',
-      value: 148,
-      unit: 'mmHg',
-      measuredAt: daysAgo(1, 8, 0),
-      sourceType: 'MANUAL',
-      notes: 'Synthetic isolated patient reading',
-      isDemoData: true,
-    },
-  });
-  await evaluateMeasurementAlerts(elenaBp, { actorUserId: elenaUser.id, actorRole: 'PATIENT' });
-
-  // Sync missing-data reminders for all patients
-  await syncPatientReminders(aarav.id);
-  await syncPatientReminders(meera.id);
-  await syncPatientReminders(rohan.id);
-  await syncPatientReminders(elena.id);
-
-  console.log('Seed complete! Created synthetic demo clinicians, 4 patients, devices, thresholds, measurements, alerts, confirmations, notes, and reminders.');
+  console.log('Seed complete! Created 2 clinicians, 5 patients (1 unassigned for assignment demo) and their demo data.');
 }
 
 seed()
   .catch((err) => {
     console.error('Seed failed:', err);
-    process.exit(1);
+    process.exitCode = 1;
   })
   .finally(async () => {
     await prisma.$disconnect();

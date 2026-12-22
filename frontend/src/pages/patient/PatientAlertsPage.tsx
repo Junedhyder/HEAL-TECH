@@ -2,17 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, CheckCircle2 } from 'lucide-react';
 import { DashboardLayout } from '../../components/layout/DashboardLayout';
 import { EmptyState, InlineAlert, LoadingState } from '../../components/ui/Common';
-import {
-  AlertStatusBadge,
-  Badge,
-  PriorityBadge,
-  SourceBadge,
-} from '../../components/ui/Badge';
+import { AlertStatusBadge, AlertTypeBadge, Badge, PriorityBadge, SourceBadge } from '../../components/ui/Badge';
+import { useLanguage } from '../../context/LanguageContext';
 import { api, ApiError } from '../../lib/api';
 import { AlertItem, MeasurementConfirmation } from '../../types';
 import { formatDateTime, MEASUREMENT_LABELS } from '../../lib/utils';
 
 export function PatientAlertsPage() {
+  const { t } = useLanguage();
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [confirmations, setConfirmations] = useState<MeasurementConfirmation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -66,15 +63,15 @@ export function PatientAlertsPage() {
 
   if (loading) {
     return (
-      <DashboardLayout title="Alerts & Confirmations">
-        <LoadingState label="Loading alerts and confirmations..." />
+      <DashboardLayout title={t('nav.alertsConfirmations')}>
+        <LoadingState label={t('common.loading')} />
       </DashboardLayout>
     );
   }
 
   return (
     <DashboardLayout
-      title="Alerts & Confirmations"
+      title={t('nav.alertsConfirmations')}
       subtitle="Review notifications for readings outside configured boundaries and confirm entries when requested."
     >
       {error && <InlineAlert type="error" message={error} onDismiss={() => setError(null)} />}
@@ -184,15 +181,18 @@ export function PatientAlertsPage() {
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="text-sm font-bold text-navy-800">{alert.title}</h3>
+                    <AlertTypeBadge alertType={alert.alertType} />
                     <PriorityBadge priority={alert.priority} />
                   </div>
                   <AlertStatusBadge status={alert.status} />
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">{alert.message}</p>
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500">
-                  <span>Value: <strong>{alert.value} {alert.unit}</strong></span>
-                  <span>Configured Boundary: <strong>{alert.thresholdSummary}</strong></span>
-                  <span>Created: {formatDateTime(alert.createdAt)}</span>
+                  {alert.alertType !== 'MISSED_READING' && alert.value !== null && (
+                    <span>Value: <strong>{alert.value} {alert.unit}</strong></span>
+                  )}
+                  <span>{alert.thresholdSummary}</span>
+                  <span>{formatDateTime(alert.createdAt)}</span>
                   {alert.assignedClinician && (
                     <span>Care Team: {alert.assignedClinician.user.fullName}</span>
                   )}

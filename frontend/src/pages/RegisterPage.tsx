@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { BrandLogo, DisclaimerBanner, InlineAlert } from '../components/ui/Common';
+import { LanguageSwitcher } from '../components/ui/LanguageSwitcher';
 import { ApiError } from '../lib/api';
 import { UserRole } from '../types';
 
 export function RegisterPage() {
   const { register } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const [role, setRole] = useState<UserRole>('PATIENT');
@@ -24,6 +27,10 @@ export function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (password.length < 8) {
+      setError(t('register.validationPassword'));
+      return;
+    }
     setSubmitting(true);
     try {
       const user = await register({
@@ -36,7 +43,7 @@ export function RegisterPage() {
       });
       navigate(user.role === 'CLINICIAN' ? '/clinician' : '/patient');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to create account.');
+      setError(err instanceof ApiError ? err.message : t('register.errorFallback'));
     } finally {
       setSubmitting(false);
     }
@@ -45,17 +52,18 @@ export function RegisterPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#f4f7fa] p-6">
       <div className="w-full max-w-lg space-y-6">
-        <div className="flex justify-center">
+        <div className="flex items-center justify-between">
           <Link to="/">
             <BrandLogo size="md" />
           </Link>
+          <LanguageSwitcher />
         </div>
 
         <div className="card p-7 space-y-5">
           <div>
-            <h1 className="text-2xl font-extrabold text-navy-800">Create your account</h1>
+            <h1 className="text-2xl font-extrabold text-navy-800">{t('register.title')}</h1>
             <p className="mt-1 text-sm text-slate-500">
-              Register as a patient or healthcare professional for the CareTrack platform.
+              {t('register.subtitle')}
             </p>
           </div>
 
@@ -69,7 +77,7 @@ export function RegisterPage() {
                   role === r ? 'bg-white text-navy-800 shadow-sm' : 'text-slate-600 hover:text-navy-800'
                 }`}
               >
-                {r === 'PATIENT' ? 'Patient Account' : 'Clinician Account'}
+                {r === 'PATIENT' ? t('register.patientAccount') : t('register.clinicianAccount')}
               </button>
             ))}
           </div>
@@ -78,7 +86,7 @@ export function RegisterPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="label-text" htmlFor="reg-name">Full Name</label>
+              <label className="label-text" htmlFor="reg-name">{t('register.fullName')}</label>
               <input
                 id="reg-name"
                 required
@@ -91,7 +99,7 @@ export function RegisterPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="label-text" htmlFor="reg-email">Email Address</label>
+                <label className="label-text" htmlFor="reg-email">{t('register.email')}</label>
                 <input
                   id="reg-email"
                   type="email"
@@ -103,7 +111,7 @@ export function RegisterPage() {
                 />
               </div>
               <div>
-                <label className="label-text" htmlFor="reg-phone">Phone (Optional)</label>
+                <label className="label-text" htmlFor="reg-phone">{t('register.phone')}</label>
                 <input
                   id="reg-phone"
                   value={phone}
@@ -115,7 +123,7 @@ export function RegisterPage() {
             </div>
 
             <div>
-              <label className="label-text" htmlFor="reg-password">Password (min. 8 characters)</label>
+              <label className="label-text" htmlFor="reg-password">{t('register.password')}</label>
               <input
                 id="reg-password"
                 type="password"
@@ -124,13 +132,13 @@ export function RegisterPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="input-field"
-                placeholder="Create a strong password"
+                placeholder={t('register.passwordPlaceholder')}
               />
             </div>
 
             {role === 'PATIENT' ? (
               <div>
-                <label className="label-text" htmlFor="reg-condition">Primary Monitoring Focus</label>
+                <label className="label-text" htmlFor="reg-condition">{t('register.primaryCondition')}</label>
                 <select
                   id="reg-condition"
                   value={primaryCondition}
@@ -147,7 +155,7 @@ export function RegisterPage() {
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="label-text" htmlFor="reg-spec">Specialty</label>
+                  <label className="label-text" htmlFor="reg-spec">{t('register.specialty')}</label>
                   <input
                     id="reg-spec"
                     value={specialty}
@@ -156,7 +164,7 @@ export function RegisterPage() {
                   />
                 </div>
                 <div>
-                  <label className="label-text" htmlFor="reg-dept">Department</label>
+                  <label className="label-text" htmlFor="reg-dept">{t('register.department')}</label>
                   <input
                     id="reg-dept"
                     value={department}
@@ -168,15 +176,15 @@ export function RegisterPage() {
             )}
 
             <button type="submit" disabled={submitting} className="btn-primary w-full py-3">
-              {submitting ? 'Creating account...' : 'Create Account'}
+              {submitting ? t('register.submitting') : t('common.createAccount')}
               {!submitting && <ArrowRight className="h-4 w-4" />}
             </button>
           </form>
 
           <p className="text-center text-xs text-slate-500">
-            Already registered?{' '}
+            {t('register.alreadyRegistered')}{' '}
             <Link to="/login" className="font-semibold text-brand-600 hover:underline">
-              Sign in
+              {t('common.signIn')}
             </Link>
           </p>
         </div>
